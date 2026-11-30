@@ -89,12 +89,17 @@ const useItem = (id: number) => run(['use', id])
             @move="moveFurniture" @rest="interactWithPet(15, 0)" @inspect="interactWithPet(3, 14)" />
           <PetShopPanel v-else-if="petTab === 'shop'" :warehouse="settings.warehouse" :linked="settings.connected"
             :busy="settings.busy" @buy="buySnack" />
-          <PetItemsPanel v-else-if="petTab === 'items'" :selected="selectedItem" :bindings="settings.bindings" :generation="settings.generation"
-            :connected="settings.connected" :busy="settings.busy" :occupied="!!currentToy" :scene="petState.scene"
-            :deployed-toys="petState.deployedToys" :toy-drop="petState.toyDrop" :food-count="petState.foods?.length ?? 0"
-            :full="petState.stats?.satiety === 100" :warehouse="settings.warehouse" @play="id => interactWithPet(11, id)"
-            @select="selectItem"
-            @bind="(key, id) => interactWithPet(8, (key << 4) | id)" @use="useItem" />
+          <div v-else-if="petTab === 'items'" class="item-settings">
+            <section class="item-preview" :aria-label="'当前场景 ' + petSceneLabels[petScenes[petState.scene]]">
+              <PetDisplay :state="petState" :connected="settings.connected && petState.active" />
+              <p>{{ petSceneLabels[petScenes[petState.scene]] }}</p>
+            </section>
+            <PetItemsPanel :selected="selectedItem" :bindings="settings.bindings" :generation="settings.generation"
+              :connected="settings.connected" :busy="settings.busy" :active-toy="petState.activeToy" :scene="petState.scene"
+              :deployed-toys="petState.deployedToys" :toy-drop="petState.toyDrop" :food-count="petState.foods?.length ?? 0"
+              :full="petState.stats?.satiety === 100" :warehouse="settings.warehouse" @play="id => interactWithPet(11, id)"
+              @select="selectItem" @bind="(key, id) => interactWithPet(8, (key << 4) | id)" @use="useItem" />
+          </div>
           <div v-else class="scene-settings">
             <section>
               <PetDisplay :state="petState" :connected="settings.connected && petState.active" />
@@ -168,7 +173,9 @@ const useItem = (id: number) => run(['use', id])
 .mode-note { margin-bottom:12px; color:var(--settings-muted); }
 .pet-settings-content.parameters { max-width:480px; padding:24px; background:var(--settings-surface); border-radius:10px; }
 .scene-settings { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr); gap:20px; }
-.scene-settings :deep(.pet-scene) { border-radius:9px; }
+.scene-settings :deep(.pet-scene), .item-preview :deep(.pet-scene) { border-radius:9px; }
+.item-settings { display:grid; grid-template-columns:minmax(235px,1fr) minmax(0,2fr); gap:14px; align-items:start; }
+.item-preview p { margin:6px 0 0; color:var(--settings-muted); font-size:12px; }
 .scene-controls, .param-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; align-content:start; }
 .scene-controls { padding:12px; border-radius:10px; background:var(--settings-surface); }
 .scene-controls label, .param-fields label { display:grid; gap:4px; font-size:13px; font-weight:600; }
@@ -184,4 +191,5 @@ const useItem = (id: number) => run(['use', id])
 .pet-stats dd { margin-top:2px; font-size:17px; font-weight:650; font-variant-numeric:tabular-nums; }
 .pet-note { margin-top:10px; color:var(--settings-muted); font-size:12px; }
 @media(max-width:650px) { .scene-settings { grid-template-columns:1fr; } }
+@media(max-width:820px) { .item-settings { grid-template-columns:1fr; } .item-preview { max-width:350px; } }
 </style>

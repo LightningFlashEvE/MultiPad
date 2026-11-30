@@ -166,9 +166,13 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       if (leavingTable) return
     }
     const hungry = stats.satiety < 90
-    if (play?.bedtime && stats.energy >= play.wakeEnergy) { play = undefined; lastInput = time }
-    if (play?.bedtime && hungry && play.gardenFood && !rooms[1].foods.length && rooms[0].foods.length) switchRoom(0)
     let room = rooms[pet.scene]
+    const ballRequested = room.toy === stressBallToy && room.awaitingPlay
+    if (play?.bedtime && stats.energy >= play.wakeEnergy) { play = undefined; lastInput = time }
+    if (!ballRequested && play?.bedtime && hungry && play.gardenFood && !rooms[1].foods.length && rooms[0].foods.length) {
+      switchRoom(0)
+      room = rooms[pet.scene]
+    }
     const first = room.foods[0]
     const veryHungry = stats.satiety <= 25
     if ((gesture?.action !== 15 || veryHungry) && first && time - first.droppedAt >= fallMs && hungry) {
@@ -192,9 +196,11 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       if (!food && gesture.action === 11) reward(0, -1, -4, 0)
       gesture = undefined
     }
-    if (!play && gesture?.action !== 15 && stats.mood < 90 && stats.energy > 15 && room.awaitingPlay && time - room.droppedAt >= fallMs && !food && !(hungry && first)) {
+    if (gesture?.action !== 15 && room.awaitingPlay && time - room.droppedAt >= fallMs && !food && !(hungry && first) &&
+        (ballRequested || (!play && stats.mood < 90 && stats.energy > 15))) {
       room.awaitingPlay = false
-      startActivity(room.toy === stressBallToy ? stressBallToy : 2)
+      if (ballRequested) pet.rabbitY = 139
+      startActivity(ballRequested ? stressBallToy : 2)
       gesture = undefined
     }
     if (!play && !food && !gesture && (!first || !hungry) && stats.energy <= petAutoSleepEnergy && time - lastInput >= petAutoSleepIdleMs) {
@@ -353,9 +359,13 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       place(room, room.toy === value ? 0 : value)
     } else if (command === 11) {
       if (room.toy !== value) return '请先投放玩具。'
-      if (time - room.droppedAt < fallMs || !!play || (hungry && room.foods.length)) return '兔子正在忙，请稍后再试。'
-      room.awaitingPlay = false
-      startActivity(value === stressBallToy ? stressBallToy : 2)
+      if (value === stressBallToy) {
+        if (!play?.ball) room.awaitingPlay = true
+      } else {
+        if (time - room.droppedAt < fallMs || !!play || (hungry && room.foods.length)) return '兔子正在忙，请稍后再试。'
+        room.awaitingPlay = false
+        startActivity(2)
+      }
     } else if (command === 14) {
       const position = { x: value & 511, y: value >> 9 }
       if (!isHutchPosition(position.x, position.y)) return '请将兔窝放在场景范围内。'

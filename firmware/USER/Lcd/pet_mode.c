@@ -289,6 +289,15 @@ static uint8_t deploy_toy(uint8_t id, bool only_if_empty, uint8_t source, uint32
     return OK;
 }
 
+static bool request_ball_play(uint8_t source, uint32_t now) {
+    PetFloor *floor = current_floor();
+    if (floor->awaiting_play || (active_toy && active_toy->id == TOY_STRESS_BALL)) return false;
+    floor->awaiting_play = true;
+    floor->toy_source = source;
+    last_owner_input = last_input = now;
+    return true;
+}
+
 static void visit_hutch(bool long_sleep, uint8_t source, uint32_t now) {
     const bool left_food = pet_care_get()->scene == PET_GARDEN && current_floor()->count;
     if (active_toy && active_toy->id == TOY_RABBIT_HUTCH) {
@@ -535,7 +544,17 @@ static uint8_t trigger_key(uint8_t key, uint8_t source, uint32_t now) {
         last_owner_input = now;
         return OK;
     }
-    return deploy_toy(item == ITEM_STRESS_BALL ? TOY_STRESS_BALL : TOY_CARROT, false, source, now);
+    if (item == ITEM_STRESS_BALL) {
+        const uint8_t scene = pet_care_get()->scene;
+        if (pet_care_get()->placed[scene] != TOY_STRESS_BALL) {
+            place_toy(TOY_STRESS_BALL, source, now);
+            record_event(PET_EVENT_TOY_PLAY_REQUESTED, TOY_STRESS_BALL, source, scene | PET_TOY_REQUEST_PLACED);
+        } else if (request_ball_play(source, now)) {
+            record_event(PET_EVENT_TOY_PLAY_REQUESTED, TOY_STRESS_BALL, source, scene);
+        }
+        return OK;
+    }
+    return deploy_toy(TOY_CARROT, false, source, now);
 }
 
 bool pet_mode_key_down(uint8_t key) {
@@ -693,6 +712,10 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
         case PLAY_TOY: {
             const PetToy *toy = find_toy(value);
             if (!toy || !is_room_toy(value) || pet_care_get()->placed[pet_care_get()->scene] != value) return INVALID;
+            if (value == TOY_STRESS_BALL) {
+                request_ball_play(SOURCE_MCP, now);
+                return OK;
+            }
             if (current_floor()->toy_falling || (current_floor()->count && wants_food()) || active_toy) return BUSY;
             start_toy(toy, false, SOURCE_MCP, now);
             last_owner_input = now;
@@ -795,13 +818,19 @@ static void update_action(uint32_t now, uint32_t step_ms) {
         x += step;
         return;
     }
-    if (bedtime && wants_food() && !floor->count && return_for_garden_food && floors[PET_GARDEN].count) {
+    const bool ball_requested = floor->awaiting_play && pet_care_get()->placed[pet_care_get()->scene] == TOY_STRESS_BALL;
+    if (!ball_requested && bedtime && wants_food() && !floor->count && return_for_garden_food && floors[PET_GARDEN].count) {
         change_background(PET_GARDEN, SOURCE_AUTOMATIC);
         floor = current_floor();
     }
     const bool food_ready = wants_food() && floor->count && floor->foods[0].stage == FOOD_LANDED;
     const bool very_hungry = pet_care_get()->satiety <= 25;
     if (food_ready && (bedtime || very_hungry)) end_toy(true, SOURCE_AUTOMATIC, now);
+    if (ball_requested && !floor->toy_falling && !fruit && action != PET_BINKY && !(floor->count && wants_food())) {
+        if (active_toy) end_toy(true, floor->toy_source, now);
+        start_toy(find_toy(TOY_STRESS_BALL), false, floor->toy_source, now);
+        return;
+    }
     if (active_toy) {
         if (bedtime && action == PET_SLEEP &&
             (timed_duration_ms ? elapsed >= timed_duration_ms ||

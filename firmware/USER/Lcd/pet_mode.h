@@ -38,7 +38,8 @@ typedef enum {
     PET_EVENT_DECORATION_STARTED,
     PET_EVENT_DECORATION_FINISHED,
     PET_EVENT_DECORATION_MOVED,
-    PET_EVENT_HEAD_PETTED
+    PET_EVENT_HEAD_PETTED,
+    PET_EVENT_TOY_PLAY_REQUESTED
 } PetEventKind;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
 enum { PET_STATUS_OUT_OF_STOCK = 6 };
 
 enum { PET_EVENT_CAPACITY = 64, PET_EVENTS_PER_REPLY = 16, PET_API_CAPABILITY = 0x50 };
+enum { PET_TOY_REQUEST_PLACED = 0x80 };
 
 void pet_mode_restore(void);
 bool pet_mode_is_active(void);

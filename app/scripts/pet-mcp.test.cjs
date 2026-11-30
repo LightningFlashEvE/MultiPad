@@ -756,8 +756,10 @@ test('owner inputs coalesce, interrupt stale plans and rearm a single idle round
   assert.equal(timer, afterWake)
 
   // Plan during the interaction and keep the next step queued until the ball is free.
-  f.board.payload = payload(14, {17:4,18:2,30:4})
-  ai.observePetOwnerCommand(session,11,4,f.board.payload)
+  f.board.payload = payload(14, {17:4,18:2,19:11,30:4})
+  ai.observePetOwnerCommand(session,12,0,f.board.payload)
+  f.board.events.push([19,4,2,1],[16,1,2,1])
+  await poll()
   await runTimer()
   assert.equal(timer.ms, 200)
   responseCalls = [sequence([{behavior:'walk'}])]

@@ -211,6 +211,8 @@ function decodeEvent(payload: Buffer, offset: number) {
     case 16: return { ...base, type: 'decoration_finished', decoration: value === 3 ? 'nursery_table' : toyForWireId(value), interrupted: Boolean(detail) }
     case 17: return { ...base, type: 'decoration_moved', decoration: value === 3 ? 'nursery_table' : toyForWireId(value), scene: petScenes[detail] }
     case 18: return { ...base, type: 'head_petted', gesture: petHeadGestures[value], encoder: detail }
+    case 19: return { ...base, type: 'toy_play_requested', toy: toyForWireId(value),
+      placed: Boolean(detail & 0x80), scene: petScenes[detail & 0x7f] }
     default: return { ...base, type: 'unknown', value, detail }
   }
 }

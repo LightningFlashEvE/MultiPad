@@ -50,6 +50,29 @@ test('rabbit pushes the ball, braces against it on the ground, then steps back',
   assert.equal(state.deployedToys[0], catalog.stressBallToy)
 })
 
+test('placing the ball wakes a happy rabbit after it lands and replay waits for food', () => {
+  const { world, state, tick } = preview(100)
+  world.use(25, 100)
+  world.use(24, 45)
+  assert.equal(world.use(3, 2), '')
+  for (let i = 0; i < 150 && state.action !== 2; i++) tick(25)
+  assert.equal(state.action, 2)
+  assert.equal(world.use(7, catalog.stressBallToy), '')
+  tick(300)
+  assert.equal(state.action, 2)
+  tick(400)
+  assert.equal(state.activeToy, catalog.stressBallToy)
+  assert.equal(state.stats.mood, 100)
+  for (let i = 0; i < 300 && state.activeToy; i++) tick(25)
+
+  world.use(23, 80)
+  assert.equal(world.use(2, 1), '')
+  assert.equal(world.use(11, catalog.stressBallToy), '')
+  for (let i = 0; i < 240 && state.activeToy !== catalog.stressBallToy; i++) tick(25)
+  assert.equal(state.foods.length, 0)
+  assert.equal(state.activeToy, catalog.stressBallToy)
+})
+
 function preview(satiety = 65) {
   let now = 0
   let update

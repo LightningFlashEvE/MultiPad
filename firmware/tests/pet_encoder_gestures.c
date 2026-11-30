@@ -485,10 +485,14 @@ static void held_stroke_stays_at_the_end_of_its_travel(void) {
 static void rabbit_pushes_and_hugs_the_stress_ball(void) {
     assert(pet_mode_control(1, 0) == 0 && pet_mode_control(1, 1) == 0);
     assert(pet_mode_control(6, PET_GARDEN) == 0);
-    pet_care_adjust(100, 100, 70 - pet_care_get()->mood, 0);
+    pet_care_adjust(100, 100, 100, 0);
     assert(pet_mode_control(8, ITEM_STRESS_BALL) == 0);
-    assert(pet_mode_control(12, 0) == 0);
+    assert(pet_care_get()->bindings[0] == ITEM_STRESS_BALL);
+    assert(pet_mode_key_down(0));
     assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    advance(100);
+    assert(pet_mode_key_down(0));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL && pet_mode_toy_drop() > 0);
     for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
     assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_toy_phase() == 2);
     advance(900);
@@ -501,12 +505,28 @@ static void rabbit_pushes_and_hugs_the_stress_ball(void) {
     assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() > 16 && pet_mode_y() == 139);
     advance(300);
     assert(!pet_mode_active_toy() && pet_mode_ball_x() == 218 && pet_mode_y() == 139);
-    assert(pet_mode_control(11, TOY_STRESS_BALL) == 0);
+    assert(pet_mode_control(12, 0) == 0);
     for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
     advance(1000);
     assert(pet_mode_ball_x() < 218 && pet_mode_x() - pet_mode_ball_x() == 30);
-    assert(pet_mode_control(12, 0) == 0 && !pet_mode_active_toy());
+    assert(pet_mode_control(12, 0) == 0 && pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0 && !pet_mode_active_toy());
     assert(pet_care_get()->placed[PET_GARDEN] == 0);
+}
+
+static void dropping_the_ball_invites_the_sleeping_rabbit(void) {
+    assert(pet_mode_control(6, PET_NURSERY) == 0);
+    pet_care_adjust(100, 45 - pet_care_get()->energy, 100, 0);
+    assert(pet_mode_control(3, PET_SLEEP) == 0);
+    for (unsigned i = 0; i < 6000 && pet_mode_action() != PET_SLEEP; i++) advance(1);
+    assert(pet_mode_action() == PET_SLEEP && pet_mode_is_bedtime());
+    assert(pet_care_get()->placed[PET_NURSERY] != TOY_STRESS_BALL);
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+    advance(100);
+    assert(pet_mode_action() == PET_SLEEP);
+    advance(600);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL && !pet_mode_is_bedtime());
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
 }
 
 int main(void) {
@@ -596,6 +616,7 @@ int main(void) {
     restore_display_mode_draws_without_host();
     held_stroke_stays_at_the_end_of_its_travel();
     rabbit_pushes_and_hugs_the_stress_ball();
+    dropping_the_ball_invites_the_sleeping_rabbit();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

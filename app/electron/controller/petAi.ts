@@ -655,7 +655,8 @@ export function observePetOwnerCommand(session: string, command: number, value: 
   const fruit = fruits[(command === 2 ? value : item ?? 0) - 1]
   if (fruit) queueInteractions(session, [{ type: 'fruit_queued', fruit }])
   const toy = petToys.find(t => command === 7 && value === t.wireId || command === 12 && item === t.itemId)
-  if (toy && payload[29 + payload[16]] === toy.wireId) {
+  // The ball reports its key requests even when already deployed.
+  if (toy && payload[29 + payload[16]] === toy.wireId && (command !== 12 || toy.id !== 'stress_ball')) {
     queueInteractions(session, [{ type: 'toy_placed', toy: toy.id }])
   }
   const played = command === 11 && petToys.find(t => t.wireId === value)
@@ -682,17 +683,19 @@ function watchOwnerEvents(session: string | null | undefined) {
           for (const e of page.events) {
             // The firmware records virtual pats as MCP. The built-in model cannot issue pats.
             if (e.type === 'head_petted' && (e.source === 'physical' || e.source === 'mcp')) inputs.push({ type: 'head_petted', gesture: 'gesture' in e ? e.gesture : undefined })
+            if (e.type === 'toy_play_requested' && 'toy' in e && e.toy === 'stress_ball' && (e.source === 'physical' || e.source === 'mcp'))
+              inputs.push({ type: 'placed' in e && e.placed ? 'toy_placed' : 'toy_played', toy: e.toy })
             if (e.source !== 'physical') continue
             if (e.type === 'fruit_queued' && 'fruit' in e && e.fruit) inputs.push({ type: 'fruit_queued', fruit: e.fruit })
-            if (e.type === 'toy_placed' && 'toy' in e) {
+            if (e.type === 'toy_placed' && 'toy' in e && e.toy !== 'stress_ball') {
               const toy = petToys.find(item => item.id === e.toy)
               if (toy) inputs.push({ type: 'toy_placed', toy: toy.id })
             }
           }
           if (inputs.length) {
             queueInteractions(session, inputs)
-          } else if (!reaction && !activeReaction && page.events.some(e =>
-            e.type === 'decoration_finished' && 'decoration' in e && e.decoration === 'rabbit_hutch')) {
+          } else if (!reaction && !activeReaction && !followUp && page.events.some(e =>
+            e.type === 'decoration_finished' && 'decoration' in e && e.decoration === 'rabbit_hutch' && !e.interrupted)) {
             // The firmware leaves the hutch on waking, including early energy-based wakeups.
             clearIdlePlan()
             if (autoRunning && !deliveringAction) {
