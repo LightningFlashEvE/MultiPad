@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, type PetWarehouse } from '../../utils/petCatalog'
+import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, petMultiToyGeneration, stressBallToy, type PetWarehouse } from '../../utils/petCatalog'
 
 const props = defineProps<{
   selected: number
@@ -8,10 +8,11 @@ const props = defineProps<{
   generation: number
   connected: boolean
   busy: boolean
-  occupied: boolean
+  activeToy: number
   scene: number
   deployedToys?: readonly number[]
   toyDrop?: number
+  ballDrop?: number
   foodCount: number
   full: boolean
   warehouse?: PetWarehouse
@@ -27,7 +28,7 @@ const independentHutch = computed(() => !props.connected || props.generation >= 
 const groups = computed(() => [
   { title: '零食', entries: petItems.filter(item => item.kind === 'fruit') },
   { title: '玩具', entries: petItems.filter(item =>
-    item.kind === 'toy' && (!props.warehouse || Boolean(props.warehouse.owned & petOwnedCarrot)) ||
+    item.kind === 'toy' && (item.wireId === stressBallToy || !props.warehouse || Boolean(props.warehouse.owned & petOwnedCarrot)) ||
     !independentHutch.value && item.kind === 'decoration') },
 ].filter(group => group.entries.length))
 const available = computed(() => !props.connected || props.generation >= selectedItem.value.minGeneration)
@@ -35,19 +36,24 @@ const placement = computed(() => !props.connected || props.generation >= 3)
 const targetScene = computed(() => selectedItem.value.id === 'rabbit_hutch' ? 1 : props.scene)
 const deployed = computed(() => props.deployedToys?.[targetScene.value] ?? 0)
 const visiting = computed(() => independentHutch.value && selectedItem.value.kind === 'decoration')
-const placed = computed(() => !visiting.value && selectedItem.value.kind !== 'fruit' && deployed.value === selectedItem.value.wireId)
+const placed = computed(() => !visiting.value && selectedItem.value.kind !== 'fruit' && Boolean(deployed.value & selectedItem.value.wireId))
 const selectedSnack = computed(() => petFruitIds[selectedItem.value.itemId - 1])
 const stockNotice = computed(() => selectedSnack.value && props.warehouse?.snacks[selectedItem.value.itemId - 1] === 0
   ? petFruitStockMessage(selectedSnack.value) : '')
-const canUse = computed(() => available.value && !props.busy && (placement.value || !props.occupied) &&
+const boundKeys = computed(() => (props.bindings ?? []).flatMap((id, key) => id === selectedItem.value.itemId ? [key] : []))
+const canUse = computed(() => available.value && !props.busy && (placement.value || !props.activeToy) &&
   (selectedItem.value.kind !== 'fruit' || props.foodCount < 8 && !stockNotice.value))
+const canReplay = computed(() => !props.busy &&
+  ((selectedItem.value.wireId === stressBallToy ? props.ballDrop ?? props.toyDrop : props.toyDrop) ?? 100) === 100 &&
+  (selectedItem.value.wireId === stressBallToy ? props.activeToy !== stressBallToy : !props.activeToy))
 const useLabel = computed(() => {
   const item = selectedItem.value
   if (item.kind === 'fruit') return '投喂' + item.label
   if (visiting.value) return '去兔窝小憩'
   const room = targetScene.value !== props.scene ? '去宝宝房' : ''
   if (!placement.value) return room + '使用' + item.label
-  return room + (placed.value ? '收回' : deployed.value ? '替换为' : '投放') + item.label
+  const replaces = props.connected && props.generation < petMultiToyGeneration && deployed.value
+  return room + (placed.value ? '收回' : replaces ? '替换为' : '投放') + item.label
 })
 const boundLabel = (id: number) => petItems.find(item => item.itemId === id)?.label ?? '未绑定'
 </script>
@@ -75,18 +81,23 @@ const boundLabel = (id: number) => petItems.find(item => item.itemId === id)?.la
       <p class="description">{{ selectedItem.description }}</p>
       <p v-if="stockNotice" class="stock-notice" role="status">{{ stockNotice }}</p>
       <button v-if="placement && placed && targetScene === scene" type="button" class="repeat"
-        :disabled="busy || occupied || (toyDrop ?? 100) < 100" @click="emit('play', selectedItem.wireId)">再玩一次</button>
+        :disabled="!canReplay" @click="emit('play', selectedItem.wireId)">再玩一次</button>
       <p v-if="selectedItem.kind === 'fruit' && placement" class="capacity">
         场内零食 {{ foodCount }} / 8 <span v-if="full">· 兔子吃饱了，饿了会再吃</span>
       </p>
       <h4>绑定按键</h4>
       <p v-if="!connected">连接键盘后即可设置 K1–K8。</p>
       <p v-else-if="generation < 3">升级键盘固件即可自定义道具按键。</p>
-      <p v-else>点选按键绑定当前道具，再点一次解除。</p>
+      <p v-else>点选 K1–K8，把当前道具绑定到该键。</p>
       <div class="keys" role="group" :aria-label="selectedItem.label + '的按键绑定'">
         <button v-for="key in 8" :key="key" type="button" :aria-pressed="bindings?.[key - 1] === selected"
-          :disabled="!bindings || !connected || busy" @click="emit('bind', key - 1, bindings?.[key - 1] === selected ? 0 : selected)">
+          :disabled="!bindings || !connected || busy || !available" @click="emit('bind', key - 1, selectedItem.itemId)">
           <b>K{{ key }}</b><span>{{ bindings ? boundLabel(bindings[key - 1]) : '—' }}</span>
+        </button>
+      </div>
+      <div v-if="connected && boundKeys.length" class="unbind">
+        <button v-for="key in boundKeys" :key="key" type="button" :disabled="busy" @click="emit('bind', key, 0)">
+          解除 K{{ key + 1 }} 绑定
         </button>
       </div>
       <p v-if="!available" role="status">使用此道具需要升级键盘固件。</p>
@@ -121,5 +132,7 @@ h3,h4,p { margin:0; }
 .keys { grid-template-columns:repeat(4,1fr); margin-top:7px; }
 .keys button { display:grid; gap:3px; justify-items:center; min-width:0; }
 .keys span { font-size:11px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; max-width:100%; }
+.unbind { display:flex; flex-wrap:wrap; gap:5px; margin-top:7px; }
+.unbind button { color:var(--settings-muted); font-size:12px; }
 @media(max-width:500px) { .inventory { grid-template-columns:1fr; } }
 </style>

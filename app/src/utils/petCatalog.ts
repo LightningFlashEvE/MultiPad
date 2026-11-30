@@ -2,6 +2,8 @@
 export const petCareGraceMs = 300_000
 export const petUnattendedDecayMs = 120_000
 export const petSleepRecoveryMs = 30_000
+export const petUnattendedEnergyDecayMs = 240_000
+export const petToyEnergyCost = 1
 export const petRunDurationMs = 2300
 export const petRunMinX = 46
 export const petRunMaxX = 274
@@ -42,6 +44,9 @@ export const petGazeOwnerMs = 8_000
 export const petAutoSleepIdleMs = 45_000
 export const petAutoSleepEnergy = 40
 export const petRecoveredEnergy = 70
+export const petAutoToyMinMs = 25_000
+export const petAutoToySpreadMs = 20_000
+export const petAutoToyOwnerQuietMs = 10_000
 export const timedPetActions = ['sleep', 'daydream', 'gaze_owner', 'groom_fur', 'groom_ear'] as const
 export const petTimedActionCommand = 27
 export const petLampCommand = 28
@@ -51,6 +56,14 @@ export const petLampInstalledFlag = 4
 const petLampManualFlag = 8
 const petLampLitFlag = 16
 export const petWarehouseGeneration = 13
+export const petBallGeneration = 14
+export const petMultiToyGeneration = 15
+export const petAutonomousToyGeneration = 16
+export const petAutonomousToyCommand = 33
+export const petCarrotToy = 2
+export const petCarrotX = 103
+export const stressBallItem = 11
+export const stressBallToy = 4
 export const petWarehouseBytes = 17
 export const petBuySnackCommand = 31
 export const petSnackPack = 5
@@ -129,7 +142,7 @@ export function furniturePositionValid(item: PetFurniture, x: number, y: number)
 }
 
 export function readPetWarehouse(p: Uint8Array, generation: number) {
-  if (generation !== petWarehouseGeneration || p.length <= petWarehouseBytes) return undefined
+  if (generation < petWarehouseGeneration || generation > petAutonomousToyGeneration || p.length <= petWarehouseBytes) return undefined
   const at = p.length - 1 - petWarehouseBytes
   const word = (offset: number) => p[at + offset] | (p[at + offset + 1] << 8)
   const table = { x: word(0), y: p[at + 2] }
@@ -145,8 +158,10 @@ export const petDecorations = [
     label: '兔窝', description: '走进宝宝房的兔窝，蜷起来小憩片刻。' }
 ] as const
 export const petToys = [
-  { id: 'carrot_toy', itemId: 10, wireId: 2, kind: 'toy', minGeneration: 3, scenes: petScenes,
-    label: '胡萝卜玩具', description: '走近胡萝卜，用鼻尖推着玩。' }
+  { id: 'carrot_toy', itemId: 10, wireId: petCarrotToy, kind: 'toy', minGeneration: 3, scenes: petScenes,
+    label: '胡萝卜玩具', description: '走近胡萝卜，用鼻尖推着玩。' },
+  { id: 'stress_ball', itemId: stressBallItem, wireId: stressBallToy, kind: 'toy', minGeneration: petBallGeneration, scenes: petScenes,
+    label: '兔兔解压球', description: '兔兔会用鼻尖推球，再用前爪抱住球、趴一会儿。' }
 ] as const
 export const petRoomItems = [...petDecorations, ...petToys] as const
 
@@ -167,6 +182,48 @@ export const petItems = [
 export type PetToyId = typeof petRoomItems[number]['id']
 export const petToyIds = petRoomItems.map(item => item.id) as [PetToyId, ...PetToyId[]]
 export const petToyPhases = ['idle', 'approaching', 'using'] as const
+export const stressBall = {
+  x: 174, y: 127, contact: 30, embrace: 6, travel: 44,
+  push: 1500, reach: 550, stepIn: 400, hug: 3250, release: 500, liftOff: 125,
+} as const
+
+export function stressBallPhase(age: number) {
+  const { push, reach, hug, liftOff } = stressBall
+  const hold = push + reach
+  const release = hold + hug
+  if (age < push) return { clip: 'walk', elapsed: age, squash: 0 } as const
+  if (age < hold) return { clip: 'ball_reach', elapsed: age - push, squash: age < hold - 125 ? 0 : 1 } as const
+  if (age < release) return { clip: 'ball_hug', elapsed: age - hold, squash: 1 } as const
+  return { clip: 'ball_release', elapsed: age - release, squash: age < release + liftOff ? 1 : 0 } as const
+}
+
+export function stressBallMotion(origin: number, facing: number, age: number) {
+  const { push, stepIn, liftOff, release, contact, embrace, travel } = stressBall
+  const { clip, elapsed } = stressBallPhase(age)
+  const ballX = origin + facing * Math.trunc(travel * Math.min(age, push) / push)
+  const gap = contact - embrace
+  const stepBack = Math.max(0, Math.min(elapsed, release) - liftOff)
+  const distance = clip === 'walk' ? contact
+    : clip === 'ball_reach' ? contact - Math.trunc(gap * Math.min(elapsed, stepIn) / stepIn)
+    : clip === 'ball_hug' ? embrace : embrace + Math.trunc(gap * stepBack / (release - liftOff))
+  return { ballX, x: ballX - facing * distance, y: 139 }
+}
+
+export function projectStressBallMotion(ballX: number, facing: number, sampleAge: number, frameAge: number) {
+  const observedTravel = stressBallMotion(0, facing, sampleAge).ballX
+  return stressBallMotion(ballX - observedTravel, facing, frameAge)
+}
+
+export function readStressBallX(p: Uint8Array, generation: number) {
+  if (generation < petBallGeneration) return undefined
+  const at = p.length - 7 - petWarehouseBytes
+  return p[at] | p[at + 1] << 8
+}
+
+export function readStressBallDrop(p: Uint8Array, generation: number, otherRoom = false) {
+  if (generation < petMultiToyGeneration) return undefined
+  return p[p.length - 9 - petWarehouseBytes + Number(otherRoom)]
+}
 export const petFoodStages = ['falling', 'landed', 'eating'] as const
 export const petRubRewardMs = 3000
 export const petHeadGestures = ['tap', 'cw', 'ccw'] as const
@@ -193,18 +250,26 @@ export function petStateGeneration(p: Uint8Array) {
   const endOfFoods = 33 + 6 * p[32]
   const roomEnd = endOfFoods + 10 + 6 * p[endOfFoods + 9]
   const danceSupported = p.length === roomEnd + 3 && (p[roomEnd + 2] === 8 || p[roomEnd + 2] === 9 || p[roomEnd + 2] === 10)
-  const hasWarehouse = p.length === roomEnd + 5 + petWarehouseBytes && p[p.length - 1] === petWarehouseGeneration &&
-    Boolean(readPetWarehouse(p, petWarehouseGeneration))
+  const revision = p[p.length - 1]
+  const multiToy = revision >= petMultiToyGeneration && revision <= petAutonomousToyGeneration &&
+    p.length === roomEnd + 9 + petWarehouseBytes
+  const ball = multiToy || revision === petBallGeneration && p.length === roomEnd + 7 + petWarehouseBytes
+  const ballOffset = roomEnd + (multiToy ? 2 : 0)
+  const ballX = ball ? readStressBallX(p, revision)! : 0
+  const hasWarehouse = (ball && ballX >= 46 && ballX <= 274 ||
+    revision === petWarehouseGeneration && p.length === roomEnd + 5 + petWarehouseBytes) && Boolean(readPetWarehouse(p, revision))
+  if (multiToy && (!hasWarehouse || p[roomEnd] > 100 || p[roomEnd + 1] > 100)) return 0
   const timingSupported = (hasWarehouse || p.length === roomEnd + 5 &&
     (p[p.length - 1] === 11 || p[p.length - 1] === petLampGeneration)) &&
-    (p[roomEnd] | p[roomEnd + 1] << 8) <= petMaxDurationSeconds
+    (p[ballOffset + (ball ? 2 : 0)] | p[ballOffset + (ball ? 3 : 1)] << 8) <= petMaxDurationSeconds
   const tableSupported = timingSupported || danceSupported || p.length === roomEnd + 1 && p[roomEnd] === 7
   const layoutEnd = tableSupported ? roomEnd : p.length
   const tailLength = layoutEnd - endOfFoods
   if ((tailLength !== 0 && tailLength !== 4 && tailLength !== 6 && tailLength < 10) ||
-      p[16] >= petScenes.length || p[17] > (tableSupported ? 3 : petRoomItems.length) || p[18] >= petToyPhases.length ||
-      p.subarray(19, 27).some(id => id > petItems.length) ||
-      p[28] > 59 || p[29] > petRoomItems.length || p[30] > petRoomItems.length || p[31] > 100) return 0
+      p[16] >= petScenes.length || p[17] > (ball ? stressBallToy : tableSupported ? 3 : 2) || p[18] >= petToyPhases.length ||
+      p.subarray(19, 27).some(id => id > (ball ? stressBallItem : 10)) ||
+      p[28] > 59 || [p[29], p[30]].some(id => multiToy ? (id & ~(petCarrotToy | stressBallToy)) !== 0
+        : id > 2 && !(ball && id === stressBallToy)) || p[31] > 100) return 0
   if (!validFoodEntries(p, 33, endOfFoods)) return 0
   if (tailLength === 0) return 3
   const x = p[endOfFoods] | (p[endOfFoods + 1] << 8)

@@ -12,11 +12,15 @@
 enum {
     SLICE_ROWS = 4,
     FRAME_MS = 48,
+    BALL_PUSH_FRAME_MS = 24,
     SLEEP_AFTER_MS = 45000,
     DAYDREAM_MS = 15000,
     GAZE_OWNER_MS = 8000,
     AUTO_SLEEP_ENERGY = 40,
     RECOVERED_ENERGY = 70,
+    AUTO_TOY_MIN_MS = 25000,
+    AUTO_TOY_SPREAD_MS = 20000,
+    AUTO_TOY_OWNER_QUIET_MS = 10000,
     ENCODER_HOLD_MS = 1200,
     HEAD_PAT_MS = 1200,
     RUB_REWARD_MS = 3000,
@@ -50,16 +54,23 @@ enum {
 _Static_assert(sizeof(fruit_art) / sizeof(fruit_art[0]) == FRUIT_COUNT, "Each key needs fruit art");
 
 typedef struct {
+    int16_t x;
+    int8_t length;
+    uint8_t rows, radius, strength;
+} FloorShadow;
+
+typedef struct {
     uint16_t left, right, row, bottom;
-    int16_t x, y, hutch_x, hutch_y, table_x, table_y, lamp_x, lamp_y;
+    int16_t x, y, hutch_x, hutch_y, table_x, table_y, lamp_x, lamp_y, ball_x;
     int8_t direction;
     uint8_t sprite;
     PetAction action;
     uint32_t elapsed;
     PetFloorFood foods[PET_FLOOR_CAPACITY];
-    uint8_t food_count, hour, minute, season, scene, visible_toy, using_toy, drop;
-    uint8_t pat_kind, pat_phase, stock_notice;
+    uint8_t food_count, hour, minute, season, scene, visible_toys, using_toy, carrot_drop, ball_drop;
+    uint8_t pat_kind, pat_phase, stock_notice, ball_squash;
     bool bowl, patting, lamp_installed, lamp_lit;
+    FloorShadow rabbit_shadow, ball_shadow;
 } PetFrame;
 
 static bool active;
@@ -68,6 +79,7 @@ static int16_t dance_origin;
 static int8_t dance_direction;
 static uint32_t dance_random = 0x41c64e6d;
 static uint32_t action_since, last_input, last_owner_input, last_frame, last_motion, frames;
+static uint32_t toy_cooldown_since, toy_cooldown_ms;
 static int16_t x, y, last_x, approach_x, approach_y;
 static uint16_t approach_travel, approach_distance;
 static int8_t direction;
@@ -88,9 +100,9 @@ typedef struct {
 } FloorFood;
 typedef struct {
     FloorFood foods[PET_FLOOR_CAPACITY];
-    uint8_t count, toy_source;
-    uint32_t toy_dropped_at;
-    bool toy_falling, awaiting_play;
+    uint32_t toy_dropped_at[2];
+    uint16_t ball_x;
+    uint8_t count, toy_source[2], toy_falling, awaiting_play, last_toy;
 } PetFloor;
 static PetFloor floors[PET_SCENE_COUNT];
 static uint8_t fruit, keys_seen, stock_notice;
@@ -116,7 +128,11 @@ static uint8_t event_count;
 
 enum { SOURCE_AUTOMATIC, SOURCE_PHYSICAL, SOURCE_MCP };
 enum { TOY_IDLE, TOY_APPROACHING, TOY_USING };
-enum { TOY_RABBIT_HUTCH = 1, TOY_CARROT, NURSERY_TABLE, ANY_SCENE = 255, CARROT_X = 174, CARROT_Y = 131 };
+enum { TOY_RABBIT_HUTCH = 1, NURSERY_TABLE = 3, ANY_SCENE = 255, CARROT_X = 103, CARROT_Y = 131 };
+enum { BALL_HOME_X = 174, BALL_Y = 127, BALL_HALF_WIDTH = 13, BALL_HALF_HEIGHT = 12, BALL_PUSH_TRAVEL = 44,
+       BALL_CONTACT = 30, BALL_EMBRACE = 6, BALL_PUSH_MS = 1500, BALL_REACH_MS = 550, BALL_STEP_IN_MS = 400,
+       BALL_HUG_MS = 3250, BALL_RELEASE_MS = 500, BALL_LIFT_OFF_MS = 125,
+       BALL_HUG_AT = BALL_PUSH_MS + BALL_REACH_MS, BALL_RELEASE_AT = BALL_HUG_AT + BALL_HUG_MS };
 enum { OK = 0, INVALID = 3, BUSY = 4, INACTIVE = 5 };
 
 typedef struct {
@@ -130,11 +146,28 @@ typedef struct {
 
 static const PetToy toys[] = {
     {TOY_RABBIT_HUTCH, PET_NURSERY, 0, -1, PET_SLEEP, 4500, 12},
-    {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -2},
-    {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0}
+    {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -1},
+    {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0},
+    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_RELEASE_AT + BALL_RELEASE_MS, -1}
 };
 static const PetToy *active_toy;
 static uint8_t toy_phase, toy_source, walk_stops;
+static int16_t ball_origin;
+static int8_t ball_direction;
+
+static bool is_room_toy(uint8_t id) { return id == TOY_CARROT || id == TOY_STRESS_BALL; }
+
+static unsigned toy_index(uint8_t toy) { return toy == TOY_STRESS_BALL; }
+
+static void defer_auto_play(uint32_t now) {
+    toy_cooldown_since = now;
+    toy_cooldown_ms = AUTO_TOY_MIN_MS + (dance_random >> 16) % (AUTO_TOY_SPREAD_MS + 1);
+}
+
+uint16_t pet_mode_ball_x(void) {
+    uint16_t ball = current_floor()->ball_x;
+    return ball ? ball : BALL_HOME_X;
+}
 static bool bedtime, return_for_garden_food;
 static uint32_t timed_duration_ms;
 static uint8_t timed_energy_target;
@@ -202,7 +235,9 @@ static void change_background(uint8_t scene, uint8_t source) {
 
 static void end_toy(bool interrupted, uint8_t source, uint32_t now) {
     if (!active_toy) return;
-    record_event(active_toy->id != TOY_CARROT ? PET_EVENT_DECORATION_FINISHED : PET_EVENT_TOY_FINISHED,
+    const bool room_toy = is_room_toy(active_toy->id);
+    if (room_toy) defer_auto_play(now);
+    record_event(room_toy ? PET_EVENT_TOY_FINISHED : PET_EVENT_DECORATION_FINISHED,
                  active_toy->id, source, interrupted);
     bool leave_table = !interrupted && active_toy->id == NURSERY_TABLE;
     active_toy = NULL;
@@ -217,6 +252,7 @@ static void end_toy(bool interrupted, uint8_t source, uint32_t now) {
 
 static int16_t target_x(void) {
     if (active_toy->id == NURSERY_TABLE) return pet_care_get()->table_x;
+    if (active_toy->id == TOY_STRESS_BALL) return ball_origin - ball_direction * BALL_CONTACT;
     return active_toy->id == TOY_RABBIT_HUTCH ? (int16_t)pet_care_get()->hutch_x : active_toy->target_x;
 }
 
@@ -235,38 +271,60 @@ static void aim_at_activity(void) {
 }
 
 static void start_toy(const PetToy *toy, bool long_sleep, uint8_t source, uint32_t now) {
-    if (toy->id == TOY_CARROT) current_floor()->awaiting_play = false;
+    if (is_room_toy(toy->id)) {
+        current_floor()->awaiting_play &= ~toy->id;
+        current_floor()->last_toy = toy->id;
+    }
+    if (toy->id == TOY_STRESS_BALL) {
+        ball_origin = pet_mode_ball_x();
+        ball_direction = ball_origin <= BALL_HOME_X ? 1 : -1;
+    }
     active_toy = toy;
     toy_source = source;
     bedtime = long_sleep;
     toy_phase = TOY_APPROACHING;
     aim_at_activity();
     last_input = now;
-    record_event(toy->id != TOY_CARROT ? PET_EVENT_DECORATION_STARTED : PET_EVENT_TOY_STARTED,
+    record_event(is_room_toy(toy->id) ? PET_EVENT_TOY_STARTED : PET_EVENT_DECORATION_STARTED,
                  toy->id, source, 0);
     set_action_from(PET_WALK, now, source);
 }
 
-static void place_toy(uint8_t id, uint8_t source, uint32_t now) {
-    const uint8_t scene = pet_care_get()->scene, previous = pet_care_get()->placed[scene];
+static void place_toy(uint8_t id, bool place, uint8_t source, uint32_t now) {
+    const uint8_t scene = pet_care_get()->scene, placed = pet_care_get()->placed[scene];
     PetFloor *floor = current_floor();
-    if (previous) {
-        if (active_toy && active_toy->id == previous) end_toy(true, source, now);
-        record_event(PET_EVENT_TOY_REMOVED, previous, source, scene);
+    if (place) {
+        const unsigned index = toy_index(id);
+        pet_care_set_toys(scene, placed | id);
+        if (id == TOY_STRESS_BALL) floor->ball_x = BALL_HOME_X;
+        floor->awaiting_play |= id;
+        floor->toy_falling |= id;
+        floor->toy_dropped_at[index] = now;
+        floor->toy_source[index] = source;
+    } else {
+        if (active_toy && active_toy->id == id) end_toy(true, source, now);
+        pet_care_set_toys(scene, placed & ~id);
+        floor->awaiting_play &= ~id;
+        floor->toy_falling &= ~id;
     }
-    pet_care_set_toy(scene, id);
-    floor->awaiting_play = floor->toy_falling = id != 0;
-    floor->toy_dropped_at = last_owner_input = last_input = now;
-    floor->toy_source = source;
-    if (id) record_event(PET_EVENT_TOY_PLACED, id, source, scene);
+    defer_auto_play(now);
+    last_owner_input = last_input = now;
+    record_event(place ? PET_EVENT_TOY_PLACED : PET_EVENT_TOY_REMOVED, id, source, scene);
 }
 
-static uint8_t deploy_toy(uint8_t id, bool only_if_empty, uint8_t source, uint32_t now) {
-    if (!find_toy(id)) return INVALID;
-    const uint8_t placed = pet_care_get()->placed[pet_care_get()->scene];
-    if (only_if_empty && placed) return placed == id ? OK : BUSY;
-    place_toy(placed == id ? 0 : id, source, now);
+static uint8_t deploy_toy(uint8_t id, bool place_only, uint8_t source, uint32_t now) {
+    if (!is_room_toy(id)) return INVALID;
+    const bool placed = (pet_care_get()->placed[pet_care_get()->scene] & id) != 0;
+    if (!place_only || !placed) place_toy(id, !placed, source, now);
     return OK;
+}
+
+static void request_ball_play(uint8_t source, uint32_t now) {
+    PetFloor *floor = current_floor();
+    if ((floor->awaiting_play & TOY_STRESS_BALL) || (active_toy && active_toy->id == TOY_STRESS_BALL)) return;
+    floor->awaiting_play |= TOY_STRESS_BALL;
+    floor->toy_source[toy_index(TOY_STRESS_BALL)] = source;
+    last_owner_input = last_input = now;
 }
 
 static void visit_hutch(bool long_sleep, uint8_t source, uint32_t now) {
@@ -312,6 +370,7 @@ static void start_mode(uint32_t now) {
     direction = 1;
     frames = walk_remainder = 0;
     last_owner_input = last_input = last_frame = last_motion = now;
+    defer_auto_play(now);
     fruit = keys_seen = walk_stops = 0;
     redraw_scene = true;
     set_action(PET_WALK, now);
@@ -375,13 +434,17 @@ bool pet_mode_is_bedtime(void) { return bedtime; }
 uint8_t pet_mode_season(void) { return season; }
 uint8_t pet_mode_queue_depth(void) { return active ? current_floor()->count - (fruit != 0) : 0; }
 
-uint8_t pet_mode_room_drop(uint8_t scene) {
+uint8_t pet_mode_room_drop(uint8_t scene, uint8_t toy) {
     const PetFloor *floor = &floors[scene];
-    const uint32_t elapsed = HAL_GetTick() - floor->toy_dropped_at;
-    return !floor->toy_falling || elapsed >= FALL_MS ? 100 : elapsed * 100 / FALL_MS;
+    const uint32_t elapsed = HAL_GetTick() - floor->toy_dropped_at[toy_index(toy)];
+    return !(floor->toy_falling & toy) || elapsed >= FALL_MS ? 100 : elapsed * 100 / FALL_MS;
 }
 
-uint8_t pet_mode_toy_drop(void) { return pet_mode_room_drop(pet_care_get()->scene); }
+uint8_t pet_mode_toy_drop(void) {
+    const uint8_t scene = pet_care_get()->scene;
+    const uint8_t carrot = pet_mode_room_drop(scene, TOY_CARROT), ball = pet_mode_room_drop(scene, TOY_STRESS_BALL);
+    return carrot < ball ? carrot : ball;
+}
 
 uint8_t pet_mode_room_flags(void) {
     return (direction > 0 ? 1 : 0) | (floors[PET_GARDEN].awaiting_play ? 2 : 0) |
@@ -515,7 +578,13 @@ static uint8_t trigger_key(uint8_t key, uint8_t source, uint32_t now) {
         last_owner_input = now;
         return OK;
     }
-    return deploy_toy(TOY_CARROT, false, source, now);
+    const uint8_t toy = item == ITEM_STRESS_BALL ? TOY_STRESS_BALL : TOY_CARROT;
+    const uint8_t result = deploy_toy(toy, false, source, now);
+    const uint8_t scene = pet_care_get()->scene;
+    // The desktop AI uses this event to follow up on ball placement.
+    if (result == OK && toy == TOY_STRESS_BALL && (pet_care_get()->placed[scene] & toy))
+        record_event(PET_EVENT_TOY_PLAY_REQUESTED, toy, source, scene | PET_TOY_REQUEST_PLACED);
+    return result;
 }
 
 bool pet_mode_key_down(uint8_t key) {
@@ -584,7 +653,7 @@ void pet_mode_adjust_scene(int8_t direction_step, bool change_season) {
 
 uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
     if (opcode == 31) return active && pet_care_buy_snacks(value) ? OK : INVALID;
-    enum { MODE = 1, FEED, PLAY, HOUR, SEASON, SCENE, DEPLOY_TOY, BIND_KEY, FOLLOW_CLOCK, PLAY_TOY = 11, TRIGGER_KEY, PLACE_IF_EMPTY, VISIT_HUTCH = 15, CLOCK_BASE = 16, PAT_HEAD = 22, SET_SATIETY, SET_ENERGY, SET_MOOD, SET_AFFECTION, SET_PENDANT_LAMP = 28, TOGGLE_PENDANT_LAMP = 32 };
+    enum { MODE = 1, FEED, PLAY, HOUR, SEASON, SCENE, DEPLOY_TOY, BIND_KEY, FOLLOW_CLOCK, PLAY_TOY = 11, TRIGGER_KEY, PLACE_TOY, VISIT_HUTCH = 15, CLOCK_BASE = 16, PAT_HEAD = 22, SET_SATIETY, SET_ENERGY, SET_MOOD, SET_AFFECTION, SET_PENDANT_LAMP = 28, TOGGLE_PENDANT_LAMP = 32, AUTO_PLAY_TOY };
     const uint32_t now = HAL_GetTick();
     if (opcode == MODE && value <= 1) {
         set_mode(value != 0, SOURCE_MCP, now);
@@ -668,13 +737,28 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
             last_owner_input = last_input = now;
             return OK;
         case DEPLOY_TOY:
-        case PLACE_IF_EMPTY:
-            if (value != TOY_CARROT) return INVALID;
-            return deploy_toy(value, opcode == PLACE_IF_EMPTY, SOURCE_MCP, now);
+        case PLACE_TOY:
+            return deploy_toy(value, opcode == PLACE_TOY, SOURCE_MCP, now);
+        case AUTO_PLAY_TOY:
         case PLAY_TOY: {
             const PetToy *toy = find_toy(value);
-            if (!toy || value == TOY_RABBIT_HUTCH || pet_care_get()->placed[pet_care_get()->scene] != value) return INVALID;
-            if (current_floor()->toy_falling || (current_floor()->count && wants_food()) || active_toy) return BUSY;
+            const PetCare *care = pet_care_get();
+            PetFloor *floor = current_floor();
+            if (!toy || !is_room_toy(value) || !(care->placed[care->scene] & value)) return INVALID;
+            if (opcode == AUTO_PLAY_TOY) {
+                const bool can_pause = action == PET_IDLE || action == PET_WALK || action == PET_DAYDREAM ||
+                    action == PET_GAZE_OWNER || action == PET_GROOM_FUR || action == PET_GROOM_EAR || action == PET_STAND_WATCH;
+                if (!can_pause || active_toy || fruit || (floor->count && wants_food()) || head_pat_remaining(now) ||
+                    (floor->toy_falling & value) || floor->awaiting_play || care->energy <= AUTO_SLEEP_ENERGY || care->satiety <= 25)
+                    return BUSY;
+                start_toy(toy, false, SOURCE_AUTOMATIC, now);
+                return OK;
+            }
+            if (value == TOY_STRESS_BALL) {
+                request_ball_play(SOURCE_MCP, now);
+                return OK;
+            }
+            if ((floor->toy_falling & value) || (floor->count && wants_food()) || active_toy) return BUSY;
             start_toy(toy, false, SOURCE_MCP, now);
             last_owner_input = now;
             return OK;
@@ -688,7 +772,7 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
         case TRIGGER_KEY:
             return value < PET_KEY_COUNT ? trigger_key(value, SOURCE_MCP, now) : INVALID;
         case BIND_KEY:
-            if ((value >> 4) >= PET_KEY_COUNT || (value & 15) > ITEM_CARROT) return INVALID;
+            if ((value >> 4) >= PET_KEY_COUNT || (value & 15) > ITEM_STRESS_BALL) return INVALID;
             pet_care_bind(value >> 4, value & 15);
             return OK;
         case FOLLOW_CLOCK:
@@ -722,7 +806,10 @@ uint8_t pet_mode_play_timed(uint32_t packed) {
 static void settle_drops(uint32_t now) {
     for (unsigned room = 0; room < PET_SCENE_COUNT; room++) {
         PetFloor *floor = floors + room;
-        if (floor->toy_falling && now - floor->toy_dropped_at >= FALL_MS) floor->toy_falling = false;
+        if ((floor->toy_falling & TOY_CARROT) && now - floor->toy_dropped_at[0] >= FALL_MS)
+            floor->toy_falling &= ~TOY_CARROT;
+        if ((floor->toy_falling & TOY_STRESS_BALL) && now - floor->toy_dropped_at[1] >= FALL_MS)
+            floor->toy_falling &= ~TOY_STRESS_BALL;
         for (unsigned i = 0; i < floor->count; i++) {
             FloorFood *food = floor->foods + i;
             if (food->stage == FOOD_FALLING && now - food->dropped_at >= FALL_MS) {
@@ -750,6 +837,22 @@ static bool move_in_garden(uint32_t step_ms, uint8_t speed) {
     return false;
 }
 
+static void update_ball_play(PetFloor *floor, uint32_t elapsed) {
+    const int gap = BALL_CONTACT - BALL_EMBRACE;
+    int distance = BALL_EMBRACE;
+    if (elapsed < BALL_PUSH_MS) {
+        floor->ball_x = ball_origin + ball_direction * (int)(BALL_PUSH_TRAVEL * elapsed / BALL_PUSH_MS);
+        distance = BALL_CONTACT;
+    } else {
+        floor->ball_x = ball_origin + ball_direction * BALL_PUSH_TRAVEL;
+        if (elapsed < BALL_PUSH_MS + BALL_STEP_IN_MS)
+            distance = BALL_CONTACT - (int)(gap * (elapsed - BALL_PUSH_MS) / BALL_STEP_IN_MS);
+        else if (elapsed > BALL_RELEASE_AT + BALL_LIFT_OFF_MS)
+            distance += (int)(gap * (elapsed - BALL_RELEASE_AT - BALL_LIFT_OFF_MS) / (BALL_RELEASE_MS - BALL_LIFT_OFF_MS));
+    }
+    x = (int)floor->ball_x - ball_direction * distance;
+}
+
 static void update_action(uint32_t now, uint32_t step_ms) {
     const uint32_t elapsed = now - action_since;
     PetFloor *floor = current_floor();
@@ -760,13 +863,22 @@ static void update_action(uint32_t now, uint32_t step_ms) {
         x += step;
         return;
     }
-    if (bedtime && wants_food() && !floor->count && return_for_garden_food && floors[PET_GARDEN].count) {
+    const bool ball_requested = (floor->awaiting_play & TOY_STRESS_BALL) != 0;
+    if (!ball_requested && bedtime && wants_food() && !floor->count && return_for_garden_food && floors[PET_GARDEN].count) {
         change_background(PET_GARDEN, SOURCE_AUTOMATIC);
         floor = current_floor();
     }
     const bool food_ready = wants_food() && floor->count && floor->foods[0].stage == FOOD_LANDED;
     const bool very_hungry = pet_care_get()->satiety <= 25;
-    if (food_ready && (bedtime || very_hungry)) end_toy(true, SOURCE_AUTOMATIC, now);
+    const bool playing_on_own = active_toy && toy_source == SOURCE_AUTOMATIC && is_room_toy(active_toy->id);
+    if (food_ready && (bedtime || very_hungry || playing_on_own)) end_toy(true, SOURCE_AUTOMATIC, now);
+    if (ball_requested && !(floor->toy_falling & TOY_STRESS_BALL) && !fruit && action != PET_BINKY &&
+        !(floor->count && wants_food()) && (!active_toy || !is_room_toy(active_toy->id))) {
+        const uint8_t source = floor->toy_source[toy_index(TOY_STRESS_BALL)];
+        if (active_toy) end_toy(true, source, now);
+        start_toy(find_toy(TOY_STRESS_BALL), false, source, now);
+        return;
+    }
     if (active_toy) {
         if (bedtime && action == PET_SLEEP &&
             (timed_duration_ms ? elapsed >= timed_duration_ms ||
@@ -781,7 +893,7 @@ static void update_action(uint32_t now, uint32_t step_ms) {
             if (approach_travel >= approach_distance) {
                 x = target_x();
                 y = target_y();
-                direction = active_toy->facing;
+                direction = active_toy->id == TOY_STRESS_BALL ? ball_direction : active_toy->facing;
                 toy_phase = TOY_USING;
                 set_action(active_toy->activity, now);
             } else {
@@ -789,10 +901,12 @@ static void update_action(uint32_t now, uint32_t step_ms) {
                 y = approach_y + (target_y() - approach_y) * approach_travel / approach_distance;
             }
         } else if (!bedtime && elapsed >= active_toy->duration_ms) {
-            const bool played = active_toy->id == TOY_CARROT;
+            const bool played = is_room_toy(active_toy->id);
             pet_care_adjust(played ? -1 : 0, active_toy->energy_delta, played ? 6 : 0,
                 played && toy_source != SOURCE_AUTOMATIC ? 1 : 0);
             end_toy(false, toy_source, now);
+        } else if (active_toy->id == TOY_STRESS_BALL) {
+            update_ball_play(floor, elapsed);
         }
         return;
     }
@@ -803,9 +917,10 @@ static void update_action(uint32_t now, uint32_t step_ms) {
         set_action(PET_FETCH, now);
         return;
     }
-    if (action != PET_BINKY && !fruit && !floor->toy_falling && floor->awaiting_play && wants_play() && !(floor->count && wants_food())) {
-        const PetToy *toy = find_toy(pet_care_get()->placed[pet_care_get()->scene]);
-        if (toy) { start_toy(toy, false, floor->toy_source, now); return; }
+    if (action != PET_BINKY && !fruit && (floor->awaiting_play & TOY_CARROT) && !(floor->toy_falling & TOY_CARROT) &&
+        wants_play() && !(floor->count && wants_food())) {
+        start_toy(find_toy(TOY_CARROT), false, floor->toy_source[toy_index(TOY_CARROT)], now);
+        return;
     }
     switch (action) {
         case PET_SLEEP:
@@ -889,8 +1004,17 @@ static void update_action(uint32_t now, uint32_t step_ms) {
             break;
     }
 
-    if (pet_care_get()->energy <= AUTO_SLEEP_ENERGY && (!floor->count || !wants_food()) && now - last_input >= SLEEP_AFTER_MS) {
+    const PetCare *care = pet_care_get();
+    const uint8_t ready_toys = care->placed[care->scene] & ~floor->toy_falling;
+    const bool food_waiting = floor->count && wants_food();
+    if (care->energy <= AUTO_SLEEP_ENERGY && !food_waiting && now - last_input >= SLEEP_AFTER_MS) {
         visit_hutch(true, SOURCE_AUTOMATIC, now);
+    } else if (ready_toys && !food_waiting && !very_hungry &&
+               care->energy > AUTO_SLEEP_ENERGY && now - last_owner_input >= AUTO_TOY_OWNER_QUIET_MS &&
+               now - toy_cooldown_since >= toy_cooldown_ms) {
+        const uint8_t toy = (ready_toys & TOY_CARROT) && (floor->last_toy == TOY_STRESS_BALL || !(ready_toys & TOY_STRESS_BALL))
+            ? TOY_CARROT : TOY_STRESS_BALL;
+        start_toy(find_toy(toy), false, SOURCE_AUTOMATIC, now);
     } else if (action == PET_IDLE) {
         if (elapsed >= 1700) {
             if (x <= WALK_MIN) direction = 1;
@@ -931,14 +1055,89 @@ static uint16_t blend(uint16_t from, uint16_t to, uint8_t part, uint8_t total) {
 
 static uint8_t ambient_darkness;
 
-static uint16_t nursery_tint(uint16_t color, bool lamp_lit) {
-    static const uint16_t seasons[] = {0, HEX565(0xffdb82), HEX565(0xdd975e), HEX565(0xb6d7f1)};
-    if (season) color = blend(color, seasons[season], 1, 8);
-    if (lamp_lit) return blend(color, HEX565(0xffdb9a), 1, 8);
-    return ambient_darkness ? blend(color, HEX565(0x3f486a), ambient_darkness, 100) : color;
+enum { LIGHT_STEP = 4, LIGHT_LEVELS = 15, SHADOW_TOP = GROUND - 1 };
+typedef struct { int16_t x, y, width, floor; } LightBlocker;
+typedef struct { uint16_t keep, red, green, blue; } LightTint;
+static uint8_t nursery_levels[LCD_HEIGHT / LIGHT_STEP][LCD_WIDTH / LIGHT_STEP];
+static LightTint nursery_tints[256];
+static LightTint shadow_tints[LIGHT_LEVELS + 5];
+
+static int light_limit(int value, int ceiling) {
+    return value < 0 ? 0 : value > ceiling ? ceiling : value;
 }
 
-static uint16_t nursery_light(uint16_t color) { return nursery_tint(color, frame.lamp_lit); }
+static void add_light_tint(LightTint *tint, uint16_t color, unsigned weight) {
+    const unsigned keep = 32 - weight;
+    tint->keep = tint->keep * keep >> 5;
+    tint->red = (tint->red * keep >> 5) + (color >> 11) * weight * 8;
+    tint->green = (tint->green * keep >> 5) + ((color >> 5) & 63) * weight * 8;
+    tint->blue = (tint->blue * keep >> 5) + (color & 31) * weight * 8;
+}
+
+/* Sample the width of each light source at three points. Test floor rays against
+ * the tabletop and bed hood in the same projection used to draw the scene. */
+static int visible_light_rays(const LightBlocker blockers[2], int x, int y, int light_y, int tilt, bool pendant) {
+    int visible = 3;
+    for (int ray = -1; ray <= 1; ray++) {
+        const int source_x = frame.lamp_x + ray * 6;
+        for (unsigned i = 0; i < 2; i++) {
+            const LightBlocker *block = &blockers[i];
+            if (y < block->floor || block->y <= light_y) continue;
+            const int cross = pendant ? source_x + (x - source_x) * (block->y - light_y) / (y - light_y)
+                : x + ray * 7 - (y - block->y) * tilt / 64;
+            if (abs(cross - block->x) <= block->width) {
+                visible--;
+                break;
+            }
+        }
+    }
+    return visible;
+}
+
+static void update_nursery_lighting(void) {
+    static const uint16_t seasons[] = {0, HEX565(0xffdb82), HEX565(0xdd975e), HEX565(0xb6d7f1)};
+    const int darkness = 2 + ambient_darkness * 18 / 56;
+    for (unsigned i = 0; i < sizeof(shadow_tints) / sizeof(shadow_tints[0]); i++) {
+        shadow_tints[i] = (LightTint){.keep = 256};
+        add_light_tint(&shadow_tints[i], HEX565(0x382e35), i);
+    }
+    for (unsigned i = 0; i < 256; i++) {
+        const int window = i >> 4, lamp = i & 15;
+        LightTint tint = {.keep = 256};
+        if (season) add_light_tint(&tint, seasons[season], 4);
+        add_light_tint(&tint, HEX565(0x3f486a), darkness * light_limit(LIGHT_LEVELS - window - lamp, LIGHT_LEVELS) / LIGHT_LEVELS);
+        add_light_tint(&tint, HEX565(0xffefd1), window * 6 / LIGHT_LEVELS);
+        add_light_tint(&tint, HEX565(0xffcf8b), lamp * 8 / LIGHT_LEVELS);
+        nursery_tints[i] = tint;
+    }
+
+    const int time = hour * 60 + minute;
+    const int dawn = (time - 360) / 8, dusk = (1140 - time) / 8;
+    const int sun = light_limit(dawn < dusk ? dawn : dusk, 12), tilt = (750 - time) / 8;
+    const int lamp_y = frame.lamp_y + 31;
+    const LightBlocker blockers[] = {
+        {frame.table_x - 53, frame.table_y - 23, 35, frame.table_y + 7 < 116 ? 116 : frame.table_y + 7},
+        {frame.hutch_x, frame.hutch_y - 31, 25, frame.hutch_y < 116 ? 116 : frame.hutch_y}
+    };
+    for (int y = 2; y < LCD_HEIGHT; y += LIGHT_STEP) {
+        const int depth = y - 64, down = y - lamp_y;
+        const int center = 140 + depth * tilt / 64, width = 34 + depth / 7;
+        const int cone = 17 + down * 3 / 4;
+        for (int x = 2; x < LCD_WIDTH; x += LIGHT_STEP) {
+            int window = depth <= 0 ? 0 : sun * light_limit(width - abs(x - center), light_limit(depth, 15)) / 15;
+            int lamp = 0;
+            if (frame.lamp_lit) {
+                const int offset = abs(x - frame.lamp_x);
+                const int halo = 8 - (offset + abs(down) * 2) / 3;
+                const int beam = down < 0 ? 0 : (LIGHT_LEVELS - down / 23) * light_limit(cone - offset, 28) / 28;
+                lamp = beam > halo ? beam : halo;
+                if (lamp && y >= 116) lamp = lamp * visible_light_rays(blockers, x, y, lamp_y, 0, true) / 3;
+            }
+            if (window && y >= 116) window = window * visible_light_rays(blockers, x, y, 64, tilt, false) / 3;
+            nursery_levels[y / LIGHT_STEP][x / LIGHT_STEP] = (window << 4) | lamp;
+        }
+    }
+}
 
 static int window_cx, window_cy;
 static bool window_night;
@@ -947,18 +1146,18 @@ static void update_palette(void) {
     ambient_darkness = (scene_darkness_by_hour[hour] * (60 - minute) +
                         scene_darkness_by_hour[(hour + 1) % 24] * minute) / 60;
     if (pet_care_get()->scene == PET_NURSERY) {
-        for (unsigned i = 0; i < sizeof(pet_palette) / sizeof(pet_palette[0]); i++)
-            nursery_palette[i] = nursery_light(pet_palette[i]);
+        memcpy(nursery_palette, pet_palette, sizeof(nursery_palette));
         for (unsigned i = 0; i < 5; i++) {
             uint16_t a = window_hour_colors[hour * 5 + i];
             uint16_t b = window_hour_colors[((hour + 1) % 24) * 5 + i];
-            nursery_palette[window_materials[i]] = nursery_tint(blend(a, b, minute, 60), false);
+            nursery_palette[window_materials[i]] = blend(a, b, minute, 60);
         }
         window_night = nursery_night();
         int period = window_night ? 660 : 780;
         int t = (hour * 60 + minute + 1440 - (window_night ? 1140 : 360)) % 1440;
         window_cx = 99 + (80 * t + period / 2) / period;
         window_cy = 63 - (144 * t * (period - t) + period * period / 2) / (period * period);
+        update_nursery_lighting();
         return;
     }
     const uint8_t start = hour / 3;
@@ -1026,13 +1225,54 @@ static void include_rect(DirtyArea *area, int x0, int y0, int width) {
     if (y0 < area->top) area->top = y0;
 }
 
+static FloorShadow project_floor_shadow(const PetFrame *f, int x, int height, int radius) {
+    if (x < 0 || x >= LCD_WIDTH) return (FloorShadow){0};
+    const uint8_t levels = nursery_levels[GROUND / LIGHT_STEP][x / LIGHT_STEP];
+    const int lamp = f->lamp_lit ? levels & 15 : 0, window = levels >> 4;
+    if (!lamp && !window) return (FloorShadow){0};
+    int length = ((750 - (f->hour * 60 + f->minute)) / 8) * height / 64;
+    int rows = 7 + light_limit(height / 4 - 2, 8);
+    if (lamp) {
+        const int gap = SHADOW_TOP - f->lamp_y - 31 - height;
+        const int clearance = gap > 20 ? gap : 20;
+        const int projected = (x - f->lamp_x) * height / clearance;
+        const int lamp_length = projected < 0 ? -light_limit(-projected, 38) : light_limit(projected, 38);
+        const int lamp_rows = 7 + light_limit(20 * height / clearance - 2, 8);
+        length = (lamp_length * lamp + length * window) / (lamp + window);
+        rows = (lamp_rows * lamp + rows * window) / (lamp + window);
+    }
+    return (FloorShadow){x, length, rows, radius, (lamp > window ? lamp : window) + 4};
+}
+
+static void update_floor_shadows(PetFrame *f) {
+    if (f->scene != PET_NURSERY) return;
+    if (f->using_toy != TOY_RABBIT_HUTCH && f->using_toy != NURSERY_TABLE) {
+        const int height = f->using_toy == TOY_STRESS_BALL && f->elapsed >= BALL_PUSH_MS ? 20 : 26;
+        f->rabbit_shadow = project_floor_shadow(f, f->x, height + light_limit(GROUND - f->y, 18), 15);
+    }
+    if ((f->visible_toys & TOY_STRESS_BALL) && f->ball_drop == 100)
+        f->ball_shadow = project_floor_shadow(f, f->ball_x, 18 - f->ball_squash, 9);
+}
+
+static void include_shadow(DirtyArea *area, PetFrame *next, const FloorShadow *shadow) {
+    if (!shadow->rows) return;
+    const int left = shadow->x + (shadow->length < 0 ? shadow->length : 0) - shadow->radius - 2;
+    include_rect(area, left, SHADOW_TOP, abs(shadow->length) + 2 * shadow->radius + 5);
+    if (next->bottom < SHADOW_TOP + shadow->rows) next->bottom = SHADOW_TOP + shadow->rows;
+}
+
 static int drop_offset(uint8_t progress) {
     return -(146 * (100 - progress) + 50) / 100;
 }
 
-static void include_toy(DirtyArea *area, const PetFrame *f) {
-    if (f->visible_toy == TOY_CARROT)
-        include_rect(area, CARROT_X - 10, CARROT_Y - 12 + drop_offset(f->drop), 28);
+static void include_toy(DirtyArea *area, const PetFrame *f, uint8_t toy) {
+    if (!(f->visible_toys & toy)) return;
+    if (toy == TOY_CARROT)
+        include_rect(area, CARROT_X - 10, CARROT_Y - 12 + drop_offset(f->carrot_drop), 28);
+    else {
+        const int radius = BALL_HALF_WIDTH + f->ball_squash;
+        include_rect(area, f->ball_x - radius, BALL_Y - BALL_HALF_HEIGHT + drop_offset(f->ball_drop), 2 * radius + 1);
+    }
 }
 
 static int16_t pat_brow_x(const PetFrame *f) {
@@ -1060,32 +1300,59 @@ static void begin_frame(uint32_t now) {
         .bottom = DIRTY_BOTTOM, .x = x, .y = action == PET_BINKY ? y - dance_lift(elapsed) : y,
         .hutch_x = pet_care_get()->hutch_x, .hutch_y = pet_care_get()->hutch_y,
         .table_x = pet_care_get()->table_x, .table_y = pet_care_get()->table_y,
-        .lamp_x = pet_care_get()->lamp_x, .lamp_y = pet_care_get()->lamp_y,
+        .lamp_x = pet_care_get()->lamp_x, .lamp_y = pet_care_get()->lamp_y, .ball_x = pet_mode_ball_x(),
         .direction = direction, .sprite = sprite_frame(action_clip(elapsed), elapsed),
         .action = action, .elapsed = elapsed, .hour = hour, .minute = minute, .season = season,
-        .scene = scene, .visible_toy = pet_care_get()->placed[scene], .using_toy = using,
-        .stock_notice = stock_notice, .drop = pet_mode_toy_drop(), .bowl = action == PET_EAT && !fruit && !active_toy,
+        .scene = scene, .visible_toys = pet_care_get()->placed[scene], .using_toy = using,
+        .carrot_drop = pet_mode_room_drop(scene, TOY_CARROT), .ball_drop = pet_mode_room_drop(scene, TOY_STRESS_BALL),
+        .stock_notice = stock_notice, .bowl = action == PET_EAT && !fruit && !active_toy,
         .lamp_installed = lamp, .lamp_lit = lamp && pet_mode_lamp_is_lit()
     };
+    if (using == TOY_STRESS_BALL) {
+        if (elapsed < BALL_PUSH_MS) next.y += 3;
+        else if (elapsed < BALL_HUG_AT) {
+            next.sprite = sprite_frame(RABBIT_BALL_REACH, elapsed - BALL_PUSH_MS);
+            next.ball_squash = elapsed >= BALL_HUG_AT - 125;
+        } else if (elapsed < BALL_RELEASE_AT) {
+            next.sprite = sprite_frame(RABBIT_BALL_HUG, elapsed - BALL_HUG_AT);
+            next.ball_squash = 1;
+        } else {
+            const unsigned release_age = elapsed - BALL_RELEASE_AT;
+            next.sprite = sprite_frame(RABBIT_BALL_RELEASE, release_age);
+            next.ball_squash = release_age < BALL_LIFT_OFF_MS;
+        }
+    }
     uint16_t remaining = head_pat_remaining(now);
     if (remaining) {
         next.patting = true;
         /* Both mirrored poses keep the stroke moving along the same screen axis. */
         if (head_pat_kind) next.pat_kind = next.direction > 0 ? 1 : 2;
-        if (action != PET_SLEEP) next.sprite = sprite_frame(RABBIT_IDLE, 0);
+        if (action != PET_SLEEP && using != TOY_STRESS_BALL) next.sprite = sprite_frame(RABBIT_IDLE, 0);
         next.pat_phase = pet_mode_pat_phase();
         if (head_pat_contact[next.pat_phase]) next.sprite = head_pat_touch_pose[next.sprite];
     }
     const int min_y = next.y < frame.y ? next.y : frame.y;
     const int max_y = y > frame.y ? y : frame.y;
-    if (min_y < GROUND) area.top -= GROUND - min_y;
+    if (using == TOY_STRESS_BALL && elapsed < BALL_PUSH_MS &&
+        frame.using_toy == TOY_STRESS_BALL && frame.elapsed < BALL_PUSH_MS) {
+        /* During a push, only the rabbit and changing props need repainting. */
+        area.top = min_y - RABBIT_ANCHOR_Y;
+        area.left += DIRTY_MARGIN - RABBIT_ANCHOR_X;
+        area.right -= DIRTY_MARGIN - (RABBIT_WIDTH - RABBIT_ANCHOR_X);
+    } else if (min_y < GROUND) area.top -= GROUND - min_y;
     if (max_y > GROUND) next.bottom += max_y - GROUND;
     if (next.bottom > LCD_HEIGHT) next.bottom = LCD_HEIGHT;
     include_pat(&area, &frame);
     include_pat(&area, &next);
-    if (next.visible_toy != frame.visible_toy || next.drop != frame.drop) {
-        include_toy(&area, &frame);
-        include_toy(&area, &next);
+    const uint8_t changed_toys = next.visible_toys ^ frame.visible_toys;
+    if ((changed_toys & TOY_CARROT) || next.carrot_drop != frame.carrot_drop) {
+        include_toy(&area, &frame, TOY_CARROT);
+        include_toy(&area, &next, TOY_CARROT);
+    }
+    if ((changed_toys & TOY_STRESS_BALL) || next.ball_drop != frame.ball_drop || next.ball_x != frame.ball_x ||
+        next.ball_squash != frame.ball_squash) {
+        include_toy(&area, &frame, TOY_STRESS_BALL);
+        include_toy(&area, &next, TOY_STRESS_BALL);
     }
     next.food_count = pet_mode_foods(next.foods);
     for (unsigned i = 0; i < next.food_count || i < frame.food_count; i++) {
@@ -1098,12 +1365,24 @@ static void begin_frame(uint32_t now) {
     }
     if (frame.stock_notice != next.stock_notice)
         include_rect(&area, STOCK_NOTICE_X, STOCK_NOTICE_Y, STOCK_NOTICE_WIDTH);
+    if (!redraw_scene) {
+        update_floor_shadows(&next);
+        if (memcmp(&frame.rabbit_shadow, &next.rabbit_shadow, sizeof(FloorShadow)) != 0) {
+            include_shadow(&area, &next, &frame.rabbit_shadow);
+            include_shadow(&area, &next, &next.rabbit_shadow);
+        }
+        if (memcmp(&frame.ball_shadow, &next.ball_shadow, sizeof(FloorShadow)) != 0) {
+            include_shadow(&area, &next, &frame.ball_shadow);
+            include_shadow(&area, &next, &next.ball_shadow);
+        }
+    }
     next.left = area.left > 0 ? area.left : 0;
     next.right = area.right < LCD_WIDTH ? area.right : LCD_WIDTH;
     next.row = area.top > 0 ? area.top : 0;
     frame = next;
     if (redraw_scene) {
         update_palette();
+        update_floor_shadows(&frame);
         frame.left = frame.row = 0;
         frame.right = LCD_WIDTH;
         frame.bottom = LCD_HEIGHT;
@@ -1120,6 +1399,17 @@ static void paint_span(uint8_t *line, int16_t left, int16_t right, uint16_t colo
         uint16_t offset = (column - frame.left) * 2;
         line[offset] = color >> 8;
         line[offset + 1] = color;
+    }
+}
+
+static void tint_span(uint8_t *line, int16_t left, int16_t right, uint16_t color) {
+    if (left < frame.left) left = frame.left;
+    if (right > frame.right) right = frame.right;
+    for (int16_t column = left; column < right; column++) {
+        uint8_t *pixel = line + (column - frame.left) * 2;
+        const uint16_t shade = blend(((uint16_t)pixel[0] << 8) | pixel[1], color, 1, 5);
+        pixel[0] = shade >> 8;
+        pixel[1] = (uint8_t)shade;
     }
 }
 
@@ -1179,7 +1469,7 @@ static void paint_carrot(uint8_t *line, uint16_t row) {
     };
     static const uint8_t nudge_x[] = {0,2,4,2}, lift[] = {0,3,2,0};
     const unsigned phase = frame.using_toy == TOY_CARROT ? frame.elapsed / 120 % 4 : 0;
-    const int top = CARROT_Y - 8 - lift[phase] + drop_offset(frame.drop);
+    const int top = CARROT_Y - 8 - lift[phase] + drop_offset(frame.carrot_drop);
     const int left = CARROT_X - 9 + nudge_x[phase];
     if ((int)row < top || (int)row >= top + 18) return;
     const char *art = shape[((int)row - top) / 2];
@@ -1212,6 +1502,65 @@ static void paint_fruit(uint8_t *line, uint16_t row, const PetFloorFood *food) {
         }
         const int16_t left = food->x - FRUIT_RADIUS + column * 2;
         paint_span(line, left, left + 2, color);
+    }
+}
+
+/* Q8 sine samples at one phase per pixel along the ball's 80-pixel circumference. */
+static const int16_t ball_roll_sine[] = {
+    0, 20, 40, 60, 79, 98, 116, 134, 150, 166, 181, 195, 207, 218, 228, 237,
+    243, 249, 253, 255, 256, 255, 253, 249, 243, 237, 228, 218, 207, 195, 181, 166,
+    150, 134, 116, 98, 79, 60, 40, 20, 0, -20, -40, -60, -79, -98, -116, -134,
+    -150, -166, -181, -195, -207, -218, -228, -237, -243, -249, -253, -255, -256, -255, -253, -249,
+    -243, -237, -228, -218, -207, -195, -181, -166, -150, -134, -116, -98, -79, -60, -40, -20
+};
+
+static void paint_stress_ball(uint8_t *line, uint16_t row) {
+    static const uint16_t fur[] = {
+        HEX565(0x65432f), HEX565(0x755039), HEX565(0x865c42), HEX565(0x95694c),
+        HEX565(0xa57455), HEX565(0xb17f5e), HEX565(0xbe8b68), HEX565(0xc99874),
+        HEX565(0xd2a47f), HEX565(0xd9ad88), HEX565(0xe2b796), HEX565(0xe9c3a0)
+    };
+    if (frame.ball_drop == 100 && (row == BALL_Y + BALL_HALF_HEIGHT || row == BALL_Y + BALL_HALF_HEIGHT + 1)) {
+        const int radius = row == BALL_Y + BALL_HALF_HEIGHT ? 12 : 9;
+        tint_span(line, frame.ball_x - radius, frame.ball_x + radius, HEX565(0x604332));
+    }
+    const int rx = BALL_HALF_WIDTH + frame.ball_squash, ry = BALL_HALF_HEIGHT - frame.ball_squash;
+    const int dy = (int)row - BALL_Y - frame.ball_squash - drop_offset(frame.ball_drop);
+    if (abs(dy) > ry) return;
+    const int radius_product = rx * ry;
+    const int edge = radius_product * radius_product;
+    const int phases = sizeof(ball_roll_sine) / sizeof(ball_roll_sine[0]);
+    const int phase = (((int)frame.ball_x - BALL_HOME_X) % phases + phases) % phases;
+    const int sin = ball_roll_sine[phase], cos = ball_roll_sine[(phase + phases / 4) % phases];
+    const int scale = radius_product * 256;
+    /* Offset the texture origin so rounding uses nonnegative numerators. */
+    const int bias = 12 * scale + scale / 2;
+    const int sy = dy * rx;
+    const int local_row = dy + ry;
+    for (int dx = -rx; dx <= rx; dx++) {
+        const int sx = dx * ry;
+        const int distance = sx * sx + sy * sy;
+        const int column = dx + rx;
+        const int edge_variation = 63 + (column * 11 + local_row * 17 + column * local_row * 5) % 5;
+        if (distance * 64 > edge * edge_variation) continue;
+
+        const int u = (12 * (cos * sx + sin * sy) + bias) / scale - 12;
+        const int v = (12 * (cos * sy - sin * sx) + bias) / scale - 12;
+        const int strand_row = (v + 12) >> 1;
+        const uint32_t fiber = (uint32_t)((u + 12 + strand_row) * 193) ^ (strand_row * 389);
+        const int nap = (int)((fiber ^ (fiber >> 4) ^ (fiber >> 7)) & 7) - 3;
+        const int depth = 30 * (edge - distance) / edge;
+        int light = 24 + depth - dx * 2 - dy * 2 + nap * 2;
+        const int seam = (v + 2) * (v + 2) / 36 - 4;
+        if (abs(v) <= 9) {
+            if (u == seam) light -= (v + 12) % 4 ? 13 : 8;
+            else if (u == seam - 1) light += 3;
+        }
+        int shade = light / 6;
+        const int last_shade = sizeof(fur) / sizeof(fur[0]) - 1;
+        if (shade < 0) shade = 0;
+        if (shade > last_shade) shade = last_shade;
+        paint_span(line, frame.ball_x + dx, frame.ball_x + dx + 1, fur[shade]);
     }
 }
 
@@ -1314,7 +1663,7 @@ static void paint_window_sky(uint8_t *line, int row, int left, int right) {
         for (unsigned i = 0; i < sizeof(window_stars); i += 2) {
             int x0 = window_stars[i];
             if (row != window_stars[i+1] || x0 + 2 <= left || x0 >= right) continue;
-            paint_span(line, x0 < left ? left : x0, x0+2 > right ? right : x0+2, nursery_tint(HEX565(0xfff0c6), false));
+            paint_span(line, x0 < left ? left : x0, x0+2 > right ? right : x0+2, HEX565(0xfff0c6));
         }
     }
     int dy = row - window_cy;
@@ -1324,7 +1673,7 @@ static void paint_window_sky(uint8_t *line, int row, int left, int right) {
         int dx = x - window_cx, d = dx * dx + dy * dy;
         if (d > (window_night ? 42 : 64) || (window_night && (dx-3)*(dx-3)+(dy+2)*(dy+2) <= 30)) continue;
         uint16_t c = window_night ? HEX565(0xffebc1) : d <= 40 ? HEX565(0xfff1bf) : HEX565(0xffd68e);
-        paint_span(line, x, x+1, nursery_tint(c, false));
+        paint_span(line, x, x+1, c);
     }
 }
 
@@ -1352,6 +1701,61 @@ static void paint_table(uint8_t *line, uint16_t row) {
     }
 }
 
+static void light_span(uint8_t *pixel, unsigned count, const LightTint *tint) {
+    const unsigned keep = tint->keep, red = tint->red + 128, green = tint->green + 128, blue = tint->blue + 128;
+    for (; count; count--, pixel += 2) {
+        const uint16_t color = (uint16_t)pixel[0] << 8 | pixel[1];
+        const unsigned r = ((color >> 11) * keep + red) >> 8;
+        const unsigned g = (((color >> 5) & 63) * keep + green) >> 8;
+        const unsigned b = ((color & 31) * keep + blue) >> 8;
+        const uint16_t lit = (r << 11) | (g << 5) | b;
+        pixel[0] = lit >> 8;
+        pixel[1] = (uint8_t)lit;
+    }
+}
+
+static void paint_floor_shadow(uint8_t *line, uint16_t row, const FloorShadow *shadow) {
+    static const uint8_t profile[] = {4, 6, 8, 8, 7, 6, 4, 2};
+    if (row < SHADOW_TOP || row >= SHADOW_TOP + shadow->rows) return;
+    const unsigned age = row - SHADOW_TOP;
+    const int center = shadow->x + shadow->length * (int)age / (shadow->rows - 1);
+    const int width = (shadow->radius * profile[age * 8 / shadow->rows] + 7) / 8;
+    const unsigned strength = shadow->strength - shadow->strength * age / (2 * shadow->rows);
+    for (int rim = 2; rim >= 0; rim -= 2) {
+        int left = center - width - rim, right = center + width + rim + 1;
+        if (left < frame.left) left = frame.left;
+        if (right > frame.right) right = frame.right;
+        if (right > left) light_span(line + (left - frame.left) * 2, right - left,
+                                    &shadow_tints[rim ? strength / 3 : strength * 2 / 3]);
+    }
+}
+
+static void paint_nursery_lighting(uint8_t *line, uint16_t row) {
+    int window_left = 0, window_right = 0;
+    if (row >= 17 && row < 71 && (row < 44 || row > 46)) {
+        const int curtain = row < 49 ? 20 - (row - 12) / 3 : 8 + (row - 49) / 4;
+        window_left = 83 + curtain > 96 ? 83 + curtain : 96;
+        window_right = 196 - curtain < 184 ? 196 - curtain : 184;
+    }
+    const uint8_t *levels = nursery_levels[row / LIGHT_STEP];
+    for (unsigned x = frame.left; x < (unsigned)frame.right;) {
+        const unsigned cell = x / LIGHT_STEP;
+        const unsigned cell_end = (cell + 1) * LIGHT_STEP;
+        const unsigned end = cell_end < (unsigned)frame.right ? cell_end : (unsigned)frame.right;
+        const LightTint *tint = &nursery_tints[levels[cell]];
+        if (x >= (unsigned)window_right || end <= (unsigned)window_left) {
+            light_span(line, end - x, tint);
+            line += 2 * (end - x);
+            x = end;
+        } else {
+            for (; x < end; x++, line += 2) {
+                const bool outside = x >= (unsigned)window_left && x < (unsigned)window_right && (x < 137 || x > 141);
+                light_span(line, 1, outside ? &nursery_tints[0] : tint);
+            }
+        }
+    }
+}
+
 static void paint_row(uint8_t *line, uint16_t row) {
     const bool nursery = frame.scene == PET_NURSERY;
     const uint16_t *rows = nursery ? nursery_rows : garden_rows;
@@ -1367,21 +1771,18 @@ static void paint_row(uint8_t *line, uint16_t row) {
         x_pos = end;
     }
     if (!nursery) paint_sky(line, row);
-    if (nursery) paint_table(line, row);
-    if (frame.lamp_installed) paint_pendant_lamp(line, row);
+    if (nursery) {
+        paint_floor_shadow(line, row, &frame.rabbit_shadow);
+        paint_floor_shadow(line, row, &frame.ball_shadow);
+        paint_table(line, row);
+    }
 
     if (nursery) {
         int shadow_y = frame.action == PET_BINKY ? GROUND : frame.y;
-        if (!frame.using_toy && row >= shadow_y - 1 && row <= shadow_y + 2) {
+        if ((!frame.using_toy || is_room_toy(frame.using_toy)) && row >= shadow_y - 1 && row <= shadow_y + 2) {
             static const uint8_t radii[] = {14, 19, 18, 12};
             const int radius = radii[row - shadow_y + 1];
-            for (int col = frame.x - radius; col < frame.x + radius; col++) {
-                if (col < frame.left || col >= frame.right) continue;
-                uint8_t *pixel = line + (col - frame.left) * 2;
-                uint16_t shade = blend(((uint16_t)pixel[0] << 8) | pixel[1], HEX565(0x826c6b), 1, 5);
-                pixel[0] = shade >> 8;
-                pixel[1] = (uint8_t)shade;
-            }
+            tint_span(line, frame.x - radius, frame.x + radius, HEX565(0x826c6b));
         }
     } else {
         const uint16_t shadow = blend(scene_palette[15], scene_palette[18], 2, 3);
@@ -1395,14 +1796,15 @@ static void paint_row(uint8_t *line, uint16_t row) {
         paint_rect(line, row, bowl + 5, 132, 4, 2, RGB565(104, 68, 75));
     }
     if (nursery) paint_hutch(line, row);
-    if (frame.visible_toy == TOY_CARROT) paint_carrot(line, row);
+    if (frame.visible_toys & TOY_CARROT) paint_carrot(line, row);
+    if (frame.visible_toys & TOY_STRESS_BALL) paint_stress_ball(line, row);
     for (unsigned i = 0; i < frame.food_count; i++) {
         if (frame.foods[i].stage != FOOD_EATING) paint_fruit(line, row, &frame.foods[i]);
     }
     paint_rabbit(line, row);
     if (frame.using_toy == TOY_RABBIT_HUTCH) {
-        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 6, 40, 2, nursery_light(HEX565(0xf8c3ae)));
-        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 4, 40, 2, nursery_light(HEX565(0xc38277)));
+        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 6, 40, 2, HEX565(0xf8c3ae));
+        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 4, 40, 2, HEX565(0xc38277));
     }
     if (frame.food_count && frame.foods[0].stage == FOOD_EATING) {
         PetFloorFood bite = frame.foods[0];
@@ -1414,6 +1816,8 @@ static void paint_row(uint8_t *line, uint16_t row) {
         }
         paint_fruit(line, row, &bite);
     }
+    if (nursery) paint_nursery_lighting(line, row);
+    if (frame.lamp_installed) paint_pendant_lamp(line, row);
 
     const uint16_t accent = RGB565(255, 243, 201);
     if (frame.action == PET_SLEEP) {
@@ -1476,6 +1880,9 @@ void pet_mode_poll(void) {
     settle_drops(now);
     if (head_pat_remaining(now)) action_since += step_ms;
     else update_action(now, step_ms > 60 ? 60 : step_ms);
-    if (frame.row == frame.bottom && (redraw_scene || now - last_frame >= FRAME_MS)) begin_frame(now);
+    const bool pushing_ball = active_toy && active_toy->id == TOY_STRESS_BALL &&
+        toy_phase == TOY_USING && now - action_since < BALL_PUSH_MS;
+    const uint32_t frame_interval = pushing_ball ? BALL_PUSH_FRAME_MS : FRAME_MS;
+    if (frame.row == frame.bottom && (redraw_scene || now - last_frame >= frame_interval)) begin_frame(now);
     if (frame.row < frame.bottom) draw_slice();
 }

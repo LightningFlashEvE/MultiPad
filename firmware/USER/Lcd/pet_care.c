@@ -56,6 +56,7 @@ static bool valid(const uint8_t *record, unsigned bytes) {
             (record[23] == 1 || !valid_hutch_position(record[24] | record[25] << 8, record[26]))) return false;
     }
     if (bytes == RECORD_BYTES) {
+        if (record[49] > 3) return false;
         if (!valid_furniture_position(PET_TABLE, record[30] | record[31] << 8, record[32]) ||
             !valid_furniture_position(PET_LAMP, record[33] | record[34] << 8, record[35]) ||
             (record[36] | record[37] << 8) > PET_MAX_COINS || record[46] > PET_STARTER_ITEMS) return false;
@@ -119,6 +120,10 @@ void pet_care_init(uint16_t flash_id) {
                 memcpy(care.stock, record + 38, PET_SNACKS);
                 care.owned_items = record[46];
                 care.pet_mode_enabled = record[47] == 1;
+                for (unsigned k = 0; k < PET_KEY_COUNT; k++)
+                    if (record[48] & (1u << k)) care.bindings[k] = ITEM_STRESS_BALL;
+                for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++)
+                    if (record[49] & (1u << scene)) care.placed[scene] |= TOY_STRESS_BALL;
             }
             next_slot = (base + (i + bytes + RECORD_BYTES - 1) / RECORD_BYTES) % SLOTS;
         }
@@ -146,15 +151,15 @@ void pet_care_set_scene(uint8_t scene) {
 }
 
 void pet_care_bind(uint8_t key, uint8_t item) {
-    if (key >= PET_KEY_COUNT || item > ITEM_CARROT || care.bindings[key] == item) return;
+    if (key >= PET_KEY_COUNT || item > ITEM_STRESS_BALL || care.bindings[key] == item) return;
     care.bindings[key] = item;
     dirty = true;
     pet_care_save();
 }
 
-void pet_care_set_toy(uint8_t scene, uint8_t toy) {
-    if (scene >= PET_SCENE_COUNT || (toy != 0 && toy != 2) || care.placed[scene] == toy) return;
-    care.placed[scene] = toy;
+void pet_care_set_toys(uint8_t scene, uint8_t toys) {
+    if (scene >= PET_SCENE_COUNT || (toys & ~ROOM_TOYS) || care.placed[scene] == toys) return;
+    care.placed[scene] = toys;
     dirty = true;
     pet_care_save();
 }
@@ -272,13 +277,13 @@ bool pet_care_set_stat(uint8_t index, uint8_t value) {
     return !dirty;
 }
 
-static void update_energy(uint32_t elapsed_ms, bool sleeping) {
+static void update_energy(uint32_t elapsed_ms, bool sleeping, unsigned awake_rate) {
     if (was_sleeping != sleeping) {
         energy_ms = 0;
         was_sleeping = sleeping;
     }
-    const uint32_t interval = sleeping ? PET_SLEEP_RECOVERY_MS : 60000;
-    energy_ms += elapsed_ms;
+    const uint32_t interval = sleeping ? PET_SLEEP_RECOVERY_MS : PET_UNATTENDED_ENERGY_DECAY_MS;
+    energy_ms += elapsed_ms * (sleeping ? 1u : awake_rate);
     while (energy_ms >= interval) {
         energy_ms -= interval;
         adjust(&pending_stats.energy, sleeping ? 1 : -1);
@@ -292,13 +297,11 @@ void pet_care_tick(uint32_t elapsed_ms, bool sleeping, unsigned exertion, bool u
     if (unattended) {
         if (bond_ms >= 60000u) dirty = true;
         metabolism_ms = exercise_ms = bond_ms = 0;
-        if (sleeping) update_energy(elapsed_ms, true);
-        else energy_ms = 0;
+        update_energy(elapsed_ms, sleeping, 1);
         unattended_ms += elapsed_ms;
         if (unattended_ms >= PET_UNATTENDED_DECAY_MS) {
             unattended_ms -= PET_UNATTENDED_DECAY_MS;
             adjust(&pending_stats.satiety, -1);
-            if (!sleeping) adjust(&pending_stats.energy, -1);
             adjust(&pending_stats.mood, -1);
             adjust(&pending_stats.affection, -1);
         }
@@ -316,13 +319,14 @@ void pet_care_tick(uint32_t elapsed_ms, bool sleeping, unsigned exertion, bool u
         }
         if (bond_ms / 60000u != saved_minutes) dirty = true;
     }
-    update_energy(elapsed_ms, sleeping);
+    /* While attended, resting counts twice as fast as unattended time.
+     * Movement adds one or two more shares of that rate. */
+    update_energy(elapsed_ms, sleeping, 2 * (1 + exertion));
     exercise_ms += elapsed_ms * exertion;
     if (exercise_ms >= 60000u) {
         const int cost = exercise_ms / 60000u;
         exercise_ms %= 60000u;
         adjust(&pending_stats.satiety, -cost);
-        adjust(&pending_stats.energy, -cost);
     }
     metabolism_ms += elapsed_ms;
     if (metabolism_ms >= 60000) {
@@ -357,7 +361,6 @@ static bool append_record(void) {
     record[12] = care.scene;
     record[13] = care.follow_time;
     memcpy(record + 14, care.bindings, PET_KEY_COUNT);
-    memcpy(record + 22, care.placed, PET_SCENE_COUNT);
     record[24] = (uint8_t)care.hutch_x;
     record[25] = (uint8_t)(care.hutch_x >> 8);
     record[26] = care.hutch_y;
@@ -375,6 +378,15 @@ static bool append_record(void) {
     record[46] = care.owned_items;
     /* Older V4 records left this byte zero, which restores work mode. */
     record[47] = care.pet_mode_enabled;
+    /* Older firmware still reads the care record and treats the new item as empty. */
+    for (unsigned k = 0; k < PET_KEY_COUNT; k++) if (care.bindings[k] == ITEM_STRESS_BALL) {
+        record[14 + k] = 0;
+        record[48] |= 1u << k;
+    }
+    for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++) {
+        record[22 + scene] = care.placed[scene] & TOY_CARROT;
+        if (care.placed[scene] & TOY_STRESS_BALL) record[49] |= 1u << scene;
+    }
     uint16_t crc = crc16(record, sizeof(record));
     record[RECORD_BYTES-2] = (uint8_t)crc;
     record[RECORD_BYTES-1] = (uint8_t)(crc >> 8);

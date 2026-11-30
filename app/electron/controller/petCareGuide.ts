@@ -41,9 +41,11 @@ export const petCareGuide = {
       '每次轻按和每个有效转格产生 head_petted，gesture 依次用 tap、cw（顺时针）、ccw（逆时针）表示。' +
       '当前固件每轮抚摸好感 +1。1.2 秒内继续摸会延长动画。一次按住只奖励一次，停顿后继续转仍属同一次。' +
       '第六代会暂停当前动作，手随转格移动，停转即停，松手后继续活动。headPet.remainingMs 表示剩余动画时长。',
-    carrot_toy: '第 3 代起两个场景各有一个玩具位。pet_place_toy 幂等放置，落地后兔子有空就去玩，玩完留在原处。' +
+    carrot_toy: '第 3 代起可在两个场景放置。第 15 代起可以和解压球放在同一场景。pet_place_toy 幂等放置，玩完留在原处。' +
       'pet_interact_with_toy 可再玩一次，pet_use_toy 会切换放下或收回。走到玩具旁后玩约 2.4 秒，' +
-      '自然结束时饱食度 −1、精神值 −2、心情 +6，主人安排的玩耍另加 1 点好感。玩具期间的 eat 动作没有吃下水果。',
+      '新版固件自然结束时饱食度 −1、精神值 −1、心情 +6，主人安排的玩耍另加 1 点好感。玩具期间的 eat 动作没有吃下水果。',
+    stress_ball: '第 14 代起可在任一场景投放解压球。兔子会推着球滚动，再把前身趴在球上抱一会儿。' +
+      '用 pet_interact_with_toy 选择 stress_ball 可再玩一次。玩完球会留在停下的位置。第 16 代起，内置 AI 可以选择玩场上已落地的球或胡萝卜。',
     rabbit_hutch: '第 4 代起是宝宝房的常驻装饰，可与胡萝卜共存。pet_interact_with_decoration 从任一场景前往兔窝，' +
       '到达后小憩约 4.5 秒，自然结束时精神值 +12。长睡使用 pet_play_action(sleep)，' +
       '按睡眠时间恢复精神值。pet_move_decoration 在养宠模式中设置窝的底边中心，键盘保存位置。',
@@ -51,7 +53,7 @@ export const petCareGuide = {
   },
   scenes: {
     ids: petScenes, garden: '花园', nursery: '宝宝房',
-    scope: 'foods 与 toyDropProgress 描述当前场景。deployedToys 记录两个场景的玩具。第六代还通过 otherRoom 提供另一场景的食物和玩具落地进度，awaitingPlay 表示是否等待自动互动。' +
+    scope: 'foods 与 toyDropProgress 描述当前场景。placedToys 列出各场景的全部玩具；deployedToys 提供单件兼容视图。第 15 代的 toyDropById 提供各玩具的落地进度。otherRoom 提供另一场景的食物和落地进度，awaitingPlay 表示是否等待自动互动。' +
       '第 3 代起切换场景会打断当前互动，留下该场景的水果和玩具。切换到宝宝房时花园地上的水果仍可能存在。'
   },
   compatibility: {

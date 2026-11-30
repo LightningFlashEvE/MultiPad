@@ -13,7 +13,7 @@ import { fileReadListener } from "../controller/fileRead"
 import { fetchScreenValue } from '../controller/screenApi'
 import { startPetMcp } from '../controller/petMcp'
 import { isStatCommand, isStatValue, isHeadPetInput, furniturePositionValid, petFurniture, petFruitIds,
-  petBuySnackCommand, petLampCommand, petToggleLampCommand } from '../../src/utils/petCatalog'
+  petBuySnackCommand, petLampCommand, petToggleLampCommand, stressBallItem, stressBallToy } from '../../src/utils/petCatalog'
 import { getPetAiActivity, observePetAiSession, observePetOwnerCommand, getPetAi, savePetAi, startPetAi, stopPetAi, testPetAi } from '../controller/petAi'
 import type { BrowserWindow as ElectronWindow, IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron'
 import type { PetSettingsAction, PetSettingsSnapshot } from '../../src/utils/petSettings'
@@ -114,9 +114,9 @@ ipcMain.handle('pet-action', async (event, command, value, expectedSession?: str
       (command === petToggleLampCommand && value !== 0) ||
       (isStatCommand(command) && !isStatValue(value)) || (command === petLampCommand && value > 1) ||
       (command === 22 && !isHeadPetInput(value)) ||
-      (command === 8 && ((value >> 4) > 7 || (value & 15) > 10)) ||
+      (command === 8 && ((value >> 4) > 7 || (value & 15) > stressBallItem)) ||
       (command === 9 && value > 1) || (command === 12 && value > 7) ||
-      ((command === 11 || command === 13) && (value < 1 || value > 2))) return { state: 'unavailable' }
+      ((command === 11 || command === 13) && value !== 1 && value !== 2 && value !== stressBallToy)) return { state: 'unavailable' }
   if (command >= 8) fromHome(event)
   const reply = await SerialConnect.pet({ command, value }, expectedSession)
   if ((command === 0 || command === 1) && reply.state === 'ready' && reply.status === 0 && reply.session) {

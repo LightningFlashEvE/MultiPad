@@ -21,7 +21,7 @@ import PetHeadKnob from '../components/homePage/PetHeadKnob.vue'
 import { createPetItemPreview, previewCare } from '../components/screenPage/petItemPreview'
 import PerformanceDisplay from '../components/screenPage/PerformanceDisplay.vue'
 import { petParameters, petParameterContent, petStats, type HutchPosition, type PetParameter, type PetState } from '../components/screenPage/petDisplay'
-import { invertPetEnergy, petScenes, petItems, petStateGeneration,
+import { invertPetEnergy, petScenes, petItems, petStateGeneration, readStressBallX, readStressBallDrop, stressBallToy,
   petLampCommand, petToggleLampCommand, petLampIsLit, petLampState, isHutchPosition, defaultHutchPosition } from '../utils/petCatalog'
 import { furniturePositionValid, newPetWarehouse, petBuySnackCommand, petFruitIds, petFruitLabels, petFruitStockMessage, petOutOfStockStatus, petFurniture, petMaxCoins, petMaxStock,
   petSnackPack, petSnackPrice, petStarterItems, petWarehouseBytes, readPetWarehouse, type PetFurnitureId, type PetPosition } from '../utils/petCatalog'
@@ -95,7 +95,7 @@ watch(petLinked, linked => {
     bindings.value = undefined
     bedtime.value = false
     Object.assign(petState.value, { active: false, stats: { ...(petState.value.stats ?? previewCare) }, activeToy: 0, toyPhase: 0, action: 1,
-      deployedToys: [0, 0], foods: [], toyDrop: 100, queue: 0, fruit: 0, headPatRemaining: 0, hutchPosition: { ...offlineHutch },
+      deployedToys: [0, 0], foods: [], toyDrop: 100, ballDrop: 100, queue: 0, fruit: 0, headPatRemaining: 0, hutchPosition: { ...offlineHutch },
       tablePosition: offlineFurniture.table, lampPosition: offlineFurniture.lamp, pendantLamp: offlineLamp,
       pendantLampLit: offlineLampLit, pendantLampManual: undefined })
   }
@@ -148,6 +148,8 @@ function applyPetReply(reply: { session?: string; payload: Uint8Array }) {
     stats: p.length >= 19 ? { satiety: p[12], energy: invertPetEnergy(p[13]), mood: p[14], affection: p[15] } : undefined,
     scene: p.length >= 19 ? p[16] : 0,
     activeToy: p[17] ?? 0, toyPhase: p[18] ?? 0,
+    ballX: readStressBallX(p, generation.value),
+    ballDrop: readStressBallDrop(p, generation.value),
     pendantLamp: lamp.installed, pendantLampLit: lamp.lit, pendantLampManual: lamp.manual,
     tablePosition: savedInventory?.table, lampPosition: savedInventory?.lamp, warehouse: savedInventory?.warehouse,
     hutchPosition: generation.value >= 4 ? { x: p[decorationOffset] | p[decorationOffset + 1] << 8, y: p[decorationOffset + 2] } : undefined,
@@ -369,7 +371,7 @@ async function interactWithPet(command: number, value: number) {
       }
       applyPetReply(room)
     }
-    const result = await win.myApi.petAction(command, command === 24 ? invertPetEnergy(value) : value)
+    const result = await win.myApi.petAction(command, command === 24 ? invertPetEnergy(value) : value, command === 8 ? session : undefined)
     if (result.state === 'ready' && result.status === 0 && hasPetPayload(result.payload)) {
       applyPetReply(result)
       applied = !stat || petState.value.stats?.[stat.id] === value
@@ -387,10 +389,16 @@ async function interactWithPet(command: number, value: number) {
       if (command === 8) {
         const key = value >> 4
         const item = value & 15
-        interactionNotice.value = bindings.value?.[key] === item
+        applied = bindings.value?.[key] === item
+        interactionNotice.value = applied
           ? 'K' + (key + 1) + (item ? ' 已绑定' + petItems.find(entry => entry.itemId === item)?.label : ' 已解除道具绑定')
           : '键盘尚未确认此绑定。'
       }
+      if (value === stressBallToy && command === 7)
+        interactionNotice.value = (petState.value.deployedToys?.[petState.value.scene] ?? 0) & stressBallToy
+          ? '已投放兔兔解压球。' : '已收回兔兔解压球。'
+      if (value === stressBallToy && command === 11)
+        interactionNotice.value = '已邀请兔兔再玩一次。'
     } else if (snack && result.state === 'ready' && (result.status === petOutOfStockStatus || result.status === 4)) {
       let outOfStock = result.status === petOutOfStockStatus
       if (!outOfStock && warehouse.value) {
@@ -495,7 +503,7 @@ async function runPetSettingsCommand(action: PetSettingsAction) {
       moveFurniture(action[1], action[2])
       return true
     case 'buy': await buySnack(action[1]); return true
-    case 'use': useItem(action[1]); return true
+    case 'use': return await useItem(action[1]) === true
     case 'toggle-lamp': togglePetLamp(); return true
   }
   return false
@@ -503,7 +511,7 @@ async function runPetSettingsCommand(action: PetSettingsAction) {
 
 function useItem(id: number) {
   const item = petItems.find(entry => entry.itemId === id)
-  if (item) void triggerItem(item)
+  if (item) return triggerItem(item)
 }
 
 function togglePetLamp() {
@@ -545,6 +553,10 @@ async function buySnack(id: number) {
 }
 
 function triggerItem(item: typeof petItems[number]) {
+  if (petLinked.value && generation.value < item.minGeneration) {
+    interactionNotice.value = '请升级键盘固件以使用' + item.label + '。'
+    return Promise.resolve(false)
+  }
   if (item.kind === 'fruit') return interactWithPet(2, item.wireId)
   if (item.kind === 'decoration' && (!petLinked.value || generation.value >= 4)) return interactWithPet(15, 0)
   return interactWithPet(7, item.wireId)
@@ -698,7 +710,7 @@ onMounted(async () => {
   petMotionTimer = setInterval(() => {
     if (!petLinked.value || !petState.value.active) return
     const now = Date.now()
-    if (petState.value.action !== 6 && now - lastPetMotionPoll < 240) return
+    if (petState.value.action !== 6 && petState.value.activeToy !== stressBallToy && now - lastPetMotionPoll < 240) return
     lastPetMotionPoll = now
     refreshPetDevice()
   }, 120)

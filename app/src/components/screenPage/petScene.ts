@@ -1,6 +1,47 @@
 export type PetAction = 'idle' | 'walk' | 'sleep' | 'eat' | 'react' | 'run' | 'flee' | 'blink' |
   'daydream' | 'trip_angry' | 'gaze_owner' | 'stand_watch' | 'inspect_table' | 'binky' | 'groom_fur' | 'groom_ear'
 
+const ballFur = [
+  '#65432f', '#755039', '#865c42', '#95694c', '#a57455', '#b17f5e',
+  '#be8b68', '#c99874', '#d2a47f', '#d9ad88', '#e2b796', '#e9c3a0'
+]
+// The ball's circumference is about 80 pixels. One phase is one pixel of travel.
+const ballRollSine = Array.from({ length: 80 }, (_, phase) => Math.round(256 * Math.sin(phase * Math.PI / 40)))
+
+export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0, rollDistance = 0) {
+  const rx = 13 + squash, ry = 12 - squash
+  const radiusProduct = rx * ry
+  const edge = radiusProduct ** 2
+  const phases = ballRollSine.length
+  const phase = (rollDistance % phases + phases) % phases
+  const sin = ballRollSine[phase], cos = ballRollSine[(phase + phases / 4) % phases]
+  const scale = radiusProduct * 256
+  for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
+    const sx = dx * ry, sy = dy * rx
+    const distance = sx * sx + sy * sy
+    const row = dy + ry
+    const column = dx + rx
+    const edgeVariation = 63 + (column * 11 + row * 17 + column * row * 5) % 5
+    if (distance * 64 > edge * edgeVariation) continue
+
+    // Rotate the material coordinates. The light stays fixed as the ball rolls.
+    const u = Math.round(12 * (cos * sx + sin * sy) / scale)
+    const v = Math.round(12 * (cos * sy - sin * sx) / scale)
+    const strandRow = (v + 12) >> 1
+    const fiber = ((u + 12 + strandRow) * 193) ^ (strandRow * 389)
+    const nap = ((fiber ^ (fiber >>> 4) ^ (fiber >>> 7)) & 7) - 3
+    const depth = Math.trunc(30 * (edge - distance) / edge)
+    let light = 24 + depth - dx * 2 - dy * 2 + nap * 2
+    const seam = Math.trunc((v + 2) * (v + 2) / 36) - 4
+    if (Math.abs(v) <= 9) {
+      if (u === seam) light -= (v + 12) % 4 ? 13 : 8
+      else if (u === seam - 1) light += 3
+    }
+    const shade = Math.max(0, Math.min(ballFur.length - 1, Math.trunc(light / 6)))
+    rect(ctx, ballFur[shade], x + dx, y + squash + dy, 1, 1)
+  }
+}
+
 function rect(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = color
   ctx.fillRect(x, y, w, h)
@@ -321,12 +362,12 @@ const carrotRows = [
 const carrotColors: Record<string, string> = { g: '#60996c', h: '#ffcc80', f: '#f29a57', x: '#a7654a' }
 const carrotMotion = [[0, 0], [2, -3], [4, -2], [2, 0]]
 
-export function drawCarrotToy(ctx: CanvasRenderingContext2D, nudging: boolean, elapsed: number) {
+export function drawCarrotToy(ctx: CanvasRenderingContext2D, nudging: boolean, elapsed: number, center: number) {
   const [dx, dy] = carrotMotion[nudging ? Math.floor(elapsed / 120) % 4 : 0]
   carrotRows.forEach((row, y) => {
     for (let x = 0; x < row.length; x++) {
       const color = carrotColors[row[x]]
-      if (color) rect(ctx, color, 165 + dx + x * 2, 123 + dy + y * 2, 2, 2)
+      if (color) rect(ctx, color, center - 9 + dx + x * 2, 123 + dy + y * 2, 2, 2)
     }
   })
 }
@@ -346,31 +387,6 @@ export function drawSceneClock(ctx: CanvasRenderingContext2D, hour: number, minu
   })
   rect(ctx, color, 31, 14, 2, 2)
   rect(ctx, color, 31, 18, 2, 2)
-}
-
-export function tintNursery(ctx: CanvasRenderingContext2D, hour: number, minute: number, season: number, lampLit = false) {
-  const seasonal = ['', '#ffdb82', '#dd975e', '#b6d7f1'][season]
-  if (seasonal) rect(ctx, seasonal + '20', 0, 0, 320, 172)
-  if (lampLit) rect(ctx, '#ffdb9a20', 0, 0, 320, 172)
-  else shadeScene(ctx, '#3f486a', sceneDarkness(hour, minute))
-}
-
-// Apply the same time and season lighting as the keyboard, leaving the window frame intact.
-export function drawNurseryLight(ctx: CanvasRenderingContext2D, hour: number, minute: number, season: number, lampLit: boolean) {
-  if (!lampLit) { tintNursery(ctx, hour, minute, season); return }
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, 0, 320, 172)
-  ctx.rect(96, 17, 88, 54)
-  ctx.clip('evenodd')
-  tintNursery(ctx, hour, minute, season, true)
-  ctx.restore()
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(96, 17, 88, 54)
-  ctx.clip()
-  tintNursery(ctx, hour, minute, season)
-  ctx.restore()
 }
 
 export function drawPendantLamp(ctx: CanvasRenderingContext2D, lit: boolean) {

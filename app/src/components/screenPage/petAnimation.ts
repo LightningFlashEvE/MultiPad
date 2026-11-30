@@ -5,7 +5,9 @@ import { drawHeadPat, patContact, patTouchPose, rabbitBrows } from './petHeadPat
 
 export const rabbitAtlasUrl = atlasUrl
 
-function frameFor(action: PetAction, elapsed: number) {
+type RabbitClip = PetAction | 'ball_reach' | 'ball_hug' | 'ball_release'
+
+function frameFor(action: RabbitClip, elapsed: number) {
   const blink = action === 'idle' && elapsed >= 1400 && elapsed < 1525
   const name = blink ? 'blink' : action === 'idle' ? 'daydream' : action === 'react' ? 'jump' : action
   const clip = sprite.clips[name]
@@ -24,7 +26,7 @@ function frameFor(action: PetAction, elapsed: number) {
 
 export function drawRabbit(
   ctx: CanvasRenderingContext2D, atlas: HTMLImageElement, x: number, y: number,
-  direction: number, action: PetAction, elapsed: number, patPhase?: number
+  direction: number, action: RabbitClip, elapsed: number, patPhase?: number
 ) {
   if (!atlas.complete || !atlas.naturalWidth) return
   const { width, height, anchorX, anchorY } = sprite

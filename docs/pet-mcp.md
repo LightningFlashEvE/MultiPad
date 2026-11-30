@@ -34,8 +34,8 @@ $env:MULTIPAD_PET_MCP_TOKEN = [guid]::NewGuid().ToString('N')
 | `pet_set_season` | `season` | `spring`、`summer`、`autumn`、`winter` |
 | `pet_set_scene` | `scene` | 切换花园 `garden` 或宝宝房 `nursery` |
 | `pet_list_toys` | 可选 `scene` | 返回场景内玩具的 ID、名称和互动说明。省略场景时读取键盘当前背景 |
-| `pet_use_toy` | `toy` | 切换该场景的玩具。放下新玩具，再次选择即收起，选择另一件则替换 |
-| `pet_place_toy` | `toy` | 在空位放下玩具。如果同一件已在场景中，重复请求保持原样。如果有其他玩具则返回忙 |
+| `pet_use_toy` | `toy` | 放下或收回指定玩具。第 15 代固件支持同时放置不同玩具 |
+| `pet_place_toy` | `toy` | 放下指定玩具。同一件已放置时，重复请求保持原样 |
 | `pet_interact_with_toy` | `toy` | 让兔子再玩一次当前场景中已经落地的玩具 |
 | `pet_list_decorations` | 可选 `scene` | 查询场景中的互动装饰、当前位置及移动范围 |
 | `pet_move_decoration` | `decoration`、`x`、`y` | 一次设置并保存宝宝房兔窝的位置 |
@@ -48,7 +48,7 @@ $env:MULTIPAD_PET_MCP_TOKEN = [guid]::NewGuid().ToString('N')
 
 `pet_get_state.stats` 包含饱食度 `satiety`、精神值 `energy`、心情值 `mood` 和好感度 `affection`。各项范围均为 0–100，精神值越高表示越有精神。键盘维护这些数值，左右小屏可分别选择两个参数，每行显示参数名和数值，属性值另有进度条。桌宠状态会按固件能力返回，缺少的扩展字段显示为 `null`。
 
-进入养宠模式后，调用 `pet_set_scene({"scene":"nursery"})`，再用 `pet_list_toys({})` 读取可用玩具。胡萝卜玩具 `carrot_toy` 可放在花园和宝宝房。每个场景保留一件已放置的玩具，`deployedToys` 分别返回两个场景的玩具 ID，空位为 `null`。当前场景玩具落地时 `toyDropProgress` 达到 100。兔子有空就会过去用鼻尖推它，玩完后玩具留在原处。
+进入养宠模式后，调用 `pet_set_scene({"scene":"nursery"})`，再用 `pet_list_toys({})` 读取可用玩具。第 15 代固件可以在花园和宝宝房分别放下胡萝卜 `carrot_toy` 和解压球 `stress_ball`。`placedToys` 列出各场景已放置的所有玩具。旧字段 `deployedToys` 每个场景返回一个玩具 ID，空场景返回 `null`。对应玩具的 `toyDropById` 达到 100 时，兔子可以过去玩。玩完后玩具留在原处，兔子有空会轮流再玩。
 
 `activeToy` 标识兔子正在使用的玩具。`toyPhase` 依次为 `approaching`、`using`，结束后回到 `idle`。互动结束时产生 `toy_finished`，其 `interrupted` 表示是否被打断。
 
@@ -66,7 +66,7 @@ $env:MULTIPAD_PET_MCP_TOKEN = [guid]::NewGuid().ToString('N')
 
 外部 MCP 客户端通过 `pet_perform_sequence` 可以编排 1–6 步，每步包含 `behavior` 和执行前等待的 `waitMs`（0–8000 毫秒）。例如先眨眼再跳可提交 `{"steps":[{"behavior":"blink"},{"behavior":"jump","waitMs":500}]}`。每步重读设备，摸头、断连或需求变化时停止剩余步骤。返回的 `accepted` 仅列出键盘接收的动作。
 
-内置 AI 只编排兔子自身动作。主人投放食物或玩具，键盘处理取食与玩耍；模型能观察这些变化并作出反应。取食、回窝途中和玩玩具时会等待，熟睡时可继续休息或叫醒。道具目录位于 `app/src/utils/petCatalog.ts`，新增玩具需为固件分配稳定的 ID 并实现其互动。
+内置 AI 可以编排兔子的身体动作。第 16 代固件还允许它用 `play_carrot` 或 `play_stress_ball` 选择当前场景已落地的玩具。主人控制投放、收回、投喂和切换场景。玩耍开始前会重新检查场景、玩具位置和兔子的状态。AI 发起的玩耍计为自主活动。取食、回窝途中和玩玩具时会等待，熟睡时可继续休息或叫醒。
 
 ## 内置 AI 的接口
 

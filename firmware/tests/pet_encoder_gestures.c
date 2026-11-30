@@ -262,16 +262,25 @@ static void ambient_light_uses_manual_time_and_synced_minutes(void) {
     assert(lcd[150][10] > night_garden);
 }
 
-static void pendant_lamp_brightens_only_the_room_at_night(void) {
+static void pendant_lamp_lights_locally_and_furniture_casts_a_shadow(void) {
     assert(pet_mode_control(6, 1) == 0);
     assert(pet_mode_control(4, 20) == 0);
     advance(150);
-    const uint16_t dark_wall = lcd[45][10], night_window = lcd[28][124];
+    const uint16_t far_wall = lcd[65][10], near_wall = lcd[65][222], night_window = lcd[28][124];
     assert(pet_mode_control(28, 2) == 3);
     assert(pet_mode_control(28, 1) == 0);
     advance(150);
     const uint16_t lit_bulb = lcd[31][222];
-    assert(lcd[45][10] > dark_wall && lcd[28][124] == night_window);
+    assert(lcd[65][222] > near_wall && lcd[65][10] == far_wall && lcd[28][124] == night_window);
+    const uint16_t shaded_floor = lcd[154][250];
+    assert(pet_mode_move_hutch(65, 142) == 0);
+    advance(150);
+    assert(lcd[154][250] > shaded_floor);
+    assert(pet_mode_move_hutch(246, 142) == 0);
+    assert(pet_mode_move_furniture(PET_LAMP, 78, 0) == 0);
+    advance(150);
+    assert(lcd[65][222] == near_wall && lcd[65][78] > near_wall);
+    assert(pet_mode_move_furniture(PET_LAMP, 222, 0) == 0);
 
     assert(pet_mode_control(4, 6) == 0);
     advance(150);
@@ -322,6 +331,28 @@ static void lamp_manual_override_expires_at_clock_boundaries(void) {
     assert(pet_mode_hour() == 6 && !pet_mode_lamp_is_lit());
     assert(pet_mode_control(9, 0) == 0);
     assert(pet_mode_control(28, 0) == 0 && pet_mode_control(32, 0) != 0);
+}
+
+static void ball_shadow_follows_lamp_and_erases_on_recall(void) {
+    assert(pet_mode_control(1, 0) == 0);
+    pet_care_set_scene(PET_NURSERY);
+    pet_care_set_toys(PET_NURSERY, 0);
+    assert(pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(3, PET_IDLE) == 0);
+    assert(pet_mode_control(4, 23) == 0 && pet_mode_control(28, 1) == 0);
+    const int x = pet_mode_ball_x();
+    for (int side = -1; side <= 1; side += 2) {
+        assert(pet_mode_move_furniture(PET_LAMP, x - side * 28, 50) == 0);
+        advance(200);
+        const uint16_t floor = lcd[148][x + side * 14], opposite = lcd[148][x - side * 14];
+        pet_care_set_toys(PET_NURSERY, TOY_STRESS_BALL);
+        advance(200);
+        assert(lcd[148][x + side * 14] < floor);
+        assert(lcd[148][x - side * 14] == opposite);
+        assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+        advance(200);
+        assert(lcd[148][x + side * 14] == floor);
+    }
 }
 
 static void dance_and_window(void) {
@@ -482,13 +513,155 @@ static void held_stroke_stays_at_the_end_of_its_travel(void) {
     scan(false, 0);
 }
 
+static void rabbit_pushes_and_hugs_the_stress_ball(void) {
+    assert(pet_mode_control(1, 0) == 0 && pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(6, PET_GARDEN) == 0);
+    pet_care_adjust(100, 100, 100, 0);
+    assert(pet_mode_control(8, ITEM_STRESS_BALL) == 0);
+    assert(pet_care_get()->bindings[0] == ITEM_STRESS_BALL);
+    assert(pet_mode_key_down(0));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    advance(100);
+    assert(pet_mode_key_down(0));
+    assert(pet_care_get()->placed[PET_GARDEN] == 0 && !pet_mode_active_toy() && pet_mode_toy_drop() == 100);
+    advance(100);
+    assert(pet_mode_key_down(0));
+    advance(100);
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL && pet_mode_toy_drop() < 100);
+    for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_toy_phase() == 2);
+    const uint32_t push_start_frame = pet_mode_frames();
+    advance(900);
+    assert(pet_mode_frames() - push_start_frame >= 34);
+    assert(pet_mode_ball_x() > 174 && pet_mode_ball_x() - pet_mode_x() == 30 && pet_mode_y() == 139);
+    advance(1300);
+    assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() == 6 && pet_mode_y() == 139);
+    const uint32_t hold_start_frame = pet_mode_frames();
+    advance(600);
+    assert(pet_mode_frames() - hold_start_frame <= 13);
+    assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() == 6);
+    advance(2200);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_ball_x() - pet_mode_x() == 6);
+    advance(500);
+    assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() > 6 && pet_mode_y() == 139);
+    advance(350);
+    assert(!pet_mode_active_toy() && pet_mode_ball_x() == 218 && pet_mode_y() == 139);
+    assert(pet_mode_control(11, TOY_STRESS_BALL) == 0);
+    for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
+    advance(1000);
+    assert(pet_mode_ball_x() < 218 && pet_mode_x() - pet_mode_ball_x() == 30);
+    assert(pet_mode_control(12, 0) == 0 && !pet_mode_active_toy());
+    assert(pet_care_get()->placed[PET_GARDEN] == 0);
+    assert(pet_mode_control(12, 0) == 0);
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+}
+
+static void dropping_the_ball_invites_the_sleeping_rabbit(void) {
+    assert(pet_mode_control(6, PET_NURSERY) == 0);
+    pet_care_adjust(100, 45 - pet_care_get()->energy, 100, 0);
+    assert(pet_mode_control(3, PET_SLEEP) == 0);
+    for (unsigned i = 0; i < 6000 && pet_mode_action() != PET_SLEEP; i++) advance(1);
+    assert(pet_mode_action() == PET_SLEEP && pet_mode_is_bedtime());
+    assert(pet_care_get()->placed[PET_NURSERY] != TOY_STRESS_BALL);
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+    advance(100);
+    assert(pet_mode_action() == PET_SLEEP);
+    advance(600);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL && !pet_mode_is_bedtime());
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+}
+
+static void idle_rabbit_revisits_persisted_room_toys(void) {
+    const uint8_t toys[] = { TOY_CARROT, TOY_STRESS_BALL };
+    for (unsigned i = 0; i < sizeof(toys); i++) {
+        const uint8_t toy = toys[i];
+        assert(pet_mode_control(1, 0) == 0);
+        pet_care_set_scene(PET_GARDEN);
+        pet_care_set_toys(PET_GARDEN, toy);
+        pet_care_adjust(100, 100, 100, 0);
+        const uint8_t affection = pet_care_get()->affection;
+        assert(pet_mode_control(1, 1) == 0);
+        for (unsigned elapsed = 0; elapsed < 24000; elapsed += 100) {
+            advance(100);
+            assert(pet_mode_active_toy() != toy);
+        }
+        for (unsigned elapsed = 0; elapsed < 40000 && pet_mode_active_toy() != toy; elapsed++) advance(1);
+        assert(pet_mode_active_toy() == toy);
+        for (unsigned elapsed = 0; elapsed < 8000 && pet_mode_active_toy() == toy; elapsed++) advance(1);
+        assert(pet_mode_active_toy() != toy && pet_care_get()->placed[PET_GARDEN] == toy);
+        assert(pet_care_get()->affection == affection);
+        for (unsigned elapsed = 0; elapsed < 24000; elapsed += 100) {
+            advance(100);
+            assert(pet_mode_active_toy() != toy);
+        }
+    }
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+}
+
+static void room_toys_drop_and_recall_independently(void) {
+    assert(pet_mode_control(6, PET_GARDEN) == 0);
+    pet_care_adjust(100, 100, 100, 0);
+    assert(pet_mode_control(8, ITEM_CARROT) == 0);
+    assert(pet_mode_control(8, (1 << 4) | ITEM_STRESS_BALL) == 0);
+    assert(pet_mode_key_down(0));
+    advance(250);
+    assert(pet_mode_key_down(1));
+    assert(pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
+    assert(pet_mode_control(13, TOY_CARROT) == 0);
+    advance(410);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_CARROT) == 100);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_STRESS_BALL) < 100);
+    advance(250);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_key_down(0));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_control(13, TOY_CARROT) == 0);
+    assert(pet_mode_key_down(1));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_CARROT);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_CARROT) < 100 && !pet_mode_active_toy());
+    assert(pet_mode_control(7, TOY_CARROT) == 0);
+    pet_care_set_toys(PET_GARDEN, ROOM_TOYS);
+    for (unsigned i = 0; i < 70000 && !pet_mode_active_toy(); i++) advance(1);
+    const uint8_t first = pet_mode_active_toy();
+    assert(first == TOY_CARROT || first == TOY_STRESS_BALL);
+    for (unsigned i = 0; i < 9000 && pet_mode_active_toy(); i++) advance(1);
+    for (unsigned i = 0; i < 70000 && !pet_mode_active_toy(); i++) advance(1);
+    assert(pet_mode_active_toy() == (ROOM_TOYS ^ first));
+    assert(pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
+}
+
+static void autonomous_toy_selection_is_not_owner_play(void) {
+    assert(pet_mode_control(1, 0) == 0);
+    pet_care_set_scene(PET_GARDEN);
+    pet_care_set_toys(PET_GARDEN, TOY_CARROT);
+    pet_care_adjust(100, 100, 100, 0);
+    assert(pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(33, TOY_STRESS_BALL) != 0);
+    assert(pet_mode_control(33, TOY_CARROT) == 0);
+    assert(pet_mode_active_toy() == TOY_CARROT);
+    const uint8_t affection = pet_care_get()->affection, energy = pet_care_get()->energy;
+    for (unsigned i = 0; i < 9000 && pet_mode_active_toy(); i++) advance(1);
+    assert(!pet_mode_active_toy() && pet_care_get()->energy == energy - 1);
+    assert(pet_care_get()->affection == affection);
+
+    pet_care_set_toys(PET_GARDEN, ROOM_TOYS);
+    assert(pet_mode_control(33, TOY_STRESS_BALL) == 0);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_control(33, TOY_CARROT) != 0);
+    for (unsigned i = 0; i < 11000 && pet_mode_active_toy(); i++) advance(1);
+    assert(!pet_mode_active_toy() && pet_care_get()->energy == energy - 2);
+    assert(pet_care_get()->affection == affection && pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
     concurrent_activities();
     table_and_food_positions();
     dance_and_window();
-    pendant_lamp_brightens_only_the_room_at_night();
+    pendant_lamp_lights_locally_and_furniture_casts_a_shadow();
     lamp_manual_override_expires_at_clock_boundaries();
     ambient_light_uses_manual_time_and_synced_minutes();
     assert(pet_mode_control(6, 1) == 0);
@@ -568,6 +741,12 @@ int main(void) {
     separate_taps_and_continued_rubs_reward_at_their_own_rate();
     restore_display_mode_draws_without_host();
     held_stroke_stays_at_the_end_of_its_travel();
+    rabbit_pushes_and_hugs_the_stress_ball();
+    dropping_the_ball_invites_the_sleeping_rabbit();
+    idle_rabbit_revisits_persisted_room_toys();
+    room_toys_drop_and_recall_independently();
+    autonomous_toy_selection_is_not_owner_play();
+    ball_shadow_follows_lamp_and_erases_on_recall();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

@@ -1,21 +1,28 @@
 import type { PetState } from './petDisplay'
 import { moveRubIndex, rubCenter } from './petHeadPat'
 import { petRubRewardMs, isStatValue, petStats, binkyChance, binkyDuration, binkyMotion, defaultHutchPosition, isHutchPosition, petFurniture,
-  petRunBoundary, petRunDurationMs, petRunFacing, petRunPosition,
-  petCareGraceMs, petUnattendedDecayMs, petSleepRecoveryMs, petLampCommand, petToggleLampCommand, petLampIsLit, petDaydreamMs, petGazeOwnerMs, petAutoSleepIdleMs, petAutoSleepEnergy, petRecoveredEnergy } from '../../utils/petCatalog'
+  petRunBoundary, petRunDurationMs, petRunFacing, petRunPosition, stressBall, stressBallMotion, stressBallToy,
+  petCareGraceMs, petUnattendedDecayMs, petSleepRecoveryMs, petUnattendedEnergyDecayMs, petToyEnergyCost,
+  petLampCommand, petToggleLampCommand, petLampIsLit, petDaydreamMs,
+  petGazeOwnerMs, petAutoSleepIdleMs, petAutoSleepEnergy, petRecoveredEnergy,
+  petAutoToyMinMs, petAutoToySpreadMs, petAutoToyOwnerQuietMs, petCarrotToy, petCarrotX } from '../../utils/petCatalog'
 
 export const previewCare = { satiety: 65, energy: 75, mood: 70, affection: 35 }
 type Food = { id: number; x: number; droppedAt: number }
-type Room = { toy: number; droppedAt: number; awaitingPlay: boolean; foods: Food[] }
+type RoomToy = typeof petCarrotToy | typeof stressBallToy
+type Room = { placed: number; ballX: number; droppedAt: Record<RoomToy, number>; awaitingPlay: number;
+  lastToy: RoomToy | 0; foods: Food[] }
 type FoodActivity = { target: number; eatingAt?: number }
-type RoomActivity = { item: 1 | 2 | 3; bedtime: boolean; usingAt?: number; gardenFood: boolean;
-  fromX: number; fromY: number; walkStart: number; wakeEnergy: number }
+type RoomActivity = { item: 1 | 2 | 3 | 4; bedtime: boolean; usingAt?: number; gardenFood: boolean; ball?: { origin: number; facing: number };
+  fromX: number; fromY: number; walkStart: number; wakeEnergy: number; autonomous?: boolean }
 
 const fallMs = 650
 const clampStat = (value: number) => Math.max(0, Math.min(value, 100))
+const emptyRoom = (): Room => ({ placed: 0, ballX: stressBall.x, droppedAt: { [petCarrotToy]: 0, [stressBallToy]: 0 },
+  awaitingPlay: 0, lastToy: 0, foods: [] })
 
 export function createPetItemPreview(state: () => PetState, setBedtime: (enabled: boolean) => void, onSnackEaten?: () => void) {
-  const rooms: Room[] = [0, 1].map(() => ({ toy: 0, droppedAt: 0, awaitingPlay: false, foods: [] }))
+  const rooms = [emptyRoom(), emptyRoom()]
   let food: FoodActivity | undefined
   let play: RoomActivity | undefined
   let danceOrigin = 0, danceDirection = 1
@@ -28,6 +35,7 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
   let time = 0
   let lastInput = 0
   let lastOwnerInput = 0
+  let nextAutoPlayAt = petAutoToyMinMs
   let unattendedMs = 0
   let lastPatReward = 0
   let patUntil = 0
@@ -74,15 +82,49 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     gesture = undefined
   }
 
-  function place(room: Room, toy: number) {
-    if (play?.item === 2) play = undefined
-    room.toy = toy
-    room.droppedAt = time
-    room.awaitingPlay = !!toy
+  function place(room: Room, toy: RoomToy) {
+    if (room.placed & toy) {
+      if (play?.item === toy) play = undefined
+      room.placed &= ~toy
+      room.awaitingPlay &= ~toy
+    } else {
+      room.placed |= toy
+      room.awaitingPlay |= toy
+      room.droppedAt[toy] = time
+      if (toy === stressBallToy) room.ballX = stressBall.x
+    }
+    deferAutoPlay()
   }
 
-  function startActivity(item: 1 | 2 | 3, bedtime = false, gardenFood = false, wakeEnergy = 95) {
+  const dropProgress = (room: Room, toy: RoomToy) => room.placed & toy
+    ? Math.min(100, Math.floor((time - room.droppedAt[toy]) * 100 / fallMs)) : 100
+
+  function publishRoomToys(pet: PetState, room: Room) {
+    if (rooms.some((r, index) => r.placed !== pet.deployedToys?.[index])) pet.deployedToys = rooms.map(r => r.placed)
+    pet.toyDrop = dropProgress(room, petCarrotToy)
+    pet.ballDrop = dropProgress(room, stressBallToy)
+    pet.ballX = room.ballX
+  }
+
+  function startActivity(item: 1 | 2 | 3 | 4, bedtime = false, gardenFood = false, wakeEnergy = 95): RoomActivity {
     play = { item, bedtime, gardenFood, wakeEnergy, fromX: state().x, fromY: state().rabbitY ?? 139, walkStart: time }
+    if (item === stressBallToy) {
+      const origin = rooms[state().scene].ballX
+      play.ball = { origin, facing: origin <= stressBall.x ? 1 : -1 }
+    }
+    return play
+  }
+
+  function deferAutoPlay() {
+    nextAutoPlayAt = time + petAutoToyMinMs + Math.floor(Math.random() * (petAutoToySpreadMs + 1))
+  }
+
+  function startRoomToy(room: Room, toy: RoomToy, autonomous = false) {
+    room.awaitingPlay &= ~toy
+    room.lastToy = toy
+    if (toy === stressBallToy) state().rabbitY = 139
+    startActivity(toy).autonomous = autonomous
+    deferAutoPlay()
   }
 
   function visitHutch(bedtime: boolean, automatic = false) {
@@ -91,11 +133,11 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     startActivity(1, bedtime, gardenFood, automatic ? petRecoveredEnergy : 95)
   }
 
-  function updateEnergy(sleeping: boolean, dt: number) {
+  function updateEnergy(sleeping: boolean, dt: number, awakeRate: number) {
     if (wasSleeping !== sleeping) energyMs = 0
     wasSleeping = sleeping
-    energyMs += dt
-    const interval = sleeping ? petSleepRecoveryMs : 60_000
+    energyMs += dt * (sleeping ? 1 : awakeRate)
+    const interval = sleeping ? petSleepRecoveryMs : petUnattendedEnergyDecayMs
     const steps = Math.floor(energyMs / interval)
     if (steps) { reward(0, sleeping ? steps : -steps, 0, 0); energyMs %= interval }
   }
@@ -108,13 +150,15 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
         reward(0, 0, 0, -1)
       }
     }
-    updateEnergy(pet.action === 2 && !!play?.bedtime, dt)
+    let exertion = 0
     if (!pet.headPatRemaining) {
-      if (pet.action === 1 || pet.action === 5) exerciseMs += dt
-      if ([6, 7, 9, 15].includes(pet.action)) exerciseMs += 2 * dt
-      const cost = Math.floor(exerciseMs / 60_000)
-      if (cost) { reward(-cost, -cost, 0, 0); exerciseMs %= 60_000 }
+      if (pet.action === 1 || pet.action === 5) exertion = 1
+      if ([6, 7, 9, 15].includes(pet.action)) exertion = 2
     }
+    updateEnergy(pet.action === 2 && !!play?.bedtime, dt, 2 * (1 + exertion))
+    exerciseMs += dt * exertion
+    const cost = Math.floor(exerciseMs / 60_000)
+    if (cost) { reward(-cost, 0, 0, 0); exerciseMs %= 60_000 }
     metabolism += dt
     if (metabolism >= 60_000) {
       reward(-1, 0, stats.satiety < 25 || stats.energy < 15 ? -1 : 0, 0)
@@ -134,12 +178,11 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     if (unattended) {
       const sleeping = pet.action === 2 && !!play?.bedtime
       metabolism = exerciseMs = bondMs = 0
-      if (sleeping) updateEnergy(true, dt)
-      else energyMs = 0
+      updateEnergy(sleeping, dt, 1)
       unattendedMs += dt
       if (unattendedMs >= petUnattendedDecayMs) {
         unattendedMs -= petUnattendedDecayMs
-        reward(-1, sleeping ? 0 : -1, -1, -1)
+        reward(-1, 0, -1, -1)
       }
     } else {
       unattendedMs = 0
@@ -150,6 +193,7 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       if (gesture) gesture.until += dt
       if (play) { play.walkStart += dt; if (play.usingAt !== undefined) play.usingAt += dt }
       if (food?.eatingAt !== undefined) food.eatingAt += dt
+      publishRoomToys(pet, rooms[pet.scene])
       return
     }
     if (leavingTable) {
@@ -161,13 +205,17 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       if (leavingTable) return
     }
     const hungry = stats.satiety < 90
-    if (play?.bedtime && stats.energy >= play.wakeEnergy) { play = undefined; lastInput = time }
-    if (play?.bedtime && hungry && play.gardenFood && !rooms[1].foods.length && rooms[0].foods.length) switchRoom(0)
     let room = rooms[pet.scene]
+    const ballRequested = Boolean(room.awaitingPlay & stressBallToy)
+    if (play?.bedtime && stats.energy >= play.wakeEnergy) { play = undefined; lastInput = time }
+    if (!ballRequested && play?.bedtime && hungry && play.gardenFood && !rooms[1].foods.length && rooms[0].foods.length) {
+      switchRoom(0)
+      room = rooms[pet.scene]
+    }
     const first = room.foods[0]
     const veryHungry = stats.satiety <= 25
     if ((gesture?.action !== 15 || veryHungry) && first && time - first.droppedAt >= fallMs && hungry) {
-      if (play?.bedtime || veryHungry) play = undefined
+      if (play?.bedtime || veryHungry || play?.autonomous) play = undefined
       if (!play && !food) food = { target: first.x - (first.x >= pet.x ? 28 : -28) }
     }
     pet.actionAgeMs = undefined
@@ -187,14 +235,26 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       if (!food && gesture.action === 11) reward(0, -1, -4, 0)
       gesture = undefined
     }
-    if (!play && gesture?.action !== 15 && stats.mood < 90 && stats.energy > 15 && room.awaitingPlay && time - room.droppedAt >= fallMs && !food && !(hungry && first)) {
-      room.awaitingPlay = false
-      startActivity(2)
-      gesture = undefined
+    if (gesture?.action !== 15 && !food && !(hungry && first)) {
+      if (ballRequested && dropProgress(room, stressBallToy) === 100 && !play?.ball && play?.item !== petCarrotToy) {
+        startRoomToy(room, stressBallToy)
+        gesture = undefined
+      } else if (!play && (room.awaitingPlay & petCarrotToy) && dropProgress(room, petCarrotToy) === 100 &&
+          stats.mood < 90 && stats.energy > 15) {
+        startRoomToy(room, petCarrotToy)
+        gesture = undefined
+      }
     }
     if (!play && !food && !gesture && (!first || !hungry) && stats.energy <= petAutoSleepEnergy && time - lastInput >= petAutoSleepIdleMs) {
       visitHutch(true, true)
       room = rooms[pet.scene]
+    }
+    if (!play && !food && !gesture && room.placed && (!first || !hungry) && !veryHungry &&
+        stats.energy > petAutoSleepEnergy && time - lastOwnerInput >= petAutoToyOwnerQuietMs && time >= nextAutoPlayAt) {
+      const carrotReady = (room.placed & petCarrotToy) && dropProgress(room, petCarrotToy) === 100
+      const ballReady = (room.placed & stressBallToy) && dropProgress(room, stressBallToy) === 100
+      if (carrotReady && (room.lastToy === stressBallToy || !ballReady)) startRoomToy(room, petCarrotToy, true)
+      else if (ballReady) startRoomToy(room, stressBallToy, true)
     }
     if (!play && !food && !gesture && time >= nextLook && time - lastInput >= 6000) {
       nextLook = time + 12000
@@ -219,13 +279,29 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
           pet.x = play.fromX + Math.trunc(dx * progress)
           pet.rabbitY = play.fromY + Math.trunc(dy * progress)
           if (progress === 1) { pet.x = target.x; pet.rabbitY = target.y; play.usingAt = time }
-        } else if (move(151, dt * .078)) play.usingAt = time
-      } else if (!play.bedtime && time - play.usingAt >= (hutch ? 4500 : play.item === 3 ? 3400 : 2400)) {
+        } else if (play.ball) {
+          const target = play.ball.origin - play.ball.facing * stressBall.contact
+          pet.facing = target < pet.x ? -1 : 1
+          if (move(target, dt * .078)) { play.usingAt = time; pet.facing = play.ball.facing }
+        } else if (move(petCarrotX - 23, dt * .078)) play.usingAt = time
+      } else if (!play.bedtime && time - play.usingAt >= (hutch ? 4500 : play.item === 3 ? 3400 :
+          play.ball ? stressBall.push + stressBall.reach + stressBall.hug + stressBall.release : 2400)) {
         leavingTable = play.item === 3
         if (hutch) reward(0, 12, 0, 0)
-        else if (play.item === 2) reward(-1, -2, 6, 1)
+        else if (play.item === 2 || play.ball) {
+          reward(-1, -petToyEnergyCost, 6, play.autonomous ? 0 : 1)
+          deferAutoPlay()
+        }
         lastInput = time
         play = undefined
+      } else if (play.ball) {
+        const age = time - play.usingAt
+        const motion = stressBallMotion(play.ball.origin, play.ball.facing, age)
+        room.ballX = motion.ballX
+        pet.x = motion.x
+        pet.rabbitY = motion.y
+        pet.facing = play.ball.facing
+        pet.actionAgeMs = age
       }
     } else if (food) {
       if (food.eatingAt === undefined) {
@@ -244,16 +320,15 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
         stage: index === 0 && food?.eatingAt !== undefined ? 2 : t === 1 ? 1 : 0 }
     })
     const toyPhase = !play ? 0 : play.usingAt === undefined ? 1 : 2
-    pet.action = play ? toyPhase === 1 ? 1 : play.item === 1 ? 2 : play.item === 3 ? 14 : 3 :
+    pet.action = play ? toyPhase === 1 || play.ball ? 1 : play.item === 1 ? 2 : play.item === 3 ? 14 : 3 :
       food ? food.eatingAt === undefined ? 5 : 3 : leavingTable ? 1 : gesture?.action ?? 0
     pet.activeToy = play?.item ?? 0
     if (pet.activeToy === 3 && toyPhase === 2) pet.facing = -1
-    if (!leavingTable && pet.activeToy !== 1 && pet.activeToy !== 3) pet.rabbitY = 139
+    if (!leavingTable && pet.activeToy !== 1 && pet.activeToy !== 3 && !play?.ball) pet.rabbitY = 139
     pet.toyPhase = toyPhase
     pet.fruit = food ? foods[0].id : 0
     pet.queue = foods.length - Number(!!food)
-    if (rooms.some((r, index) => r.toy !== pet.deployedToys?.[index])) pet.deployedToys = rooms.map(r => r.toy)
-    pet.toyDrop = room.toy ? Math.min(100, Math.floor((time - room.droppedAt) * 100 / fallMs)) : 100
+    publishRoomToys(pet, room)
     if (foods.length || pet.foods?.length || !pet.foods) pet.foods = foods
     setBedtime(!!play?.bedtime)
   }
@@ -331,12 +406,16 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
       room.foods.push({ id: value, x, droppedAt: time })
       if (play?.bedtime && hungry) play = undefined
     } else if (command === 7) {
-      place(room, room.toy === value ? 0 : value)
+      if (value !== petCarrotToy && value !== stressBallToy) return '此场景不支持该玩具。'
+      place(room, value)
     } else if (command === 11) {
-      if (room.toy !== value) return '请先投放玩具。'
-      if (time - room.droppedAt < fallMs || !!play || (hungry && room.foods.length)) return '兔子正在忙，请稍后再试。'
-      room.awaitingPlay = false
-      startActivity(2)
+      if ((value !== petCarrotToy && value !== stressBallToy) || !(room.placed & value)) return '请先投放玩具。'
+      if (value === stressBallToy) {
+        if (!play?.ball) room.awaitingPlay |= stressBallToy
+      } else {
+        if (dropProgress(room, value) < 100 || !!play || (hungry && room.foods.length)) return '兔子正在忙，请稍后再试。'
+        startRoomToy(room, value)
+      }
     } else if (command === 14) {
       const position = { x: value & 511, y: value >> 9 }
       if (!isHutchPosition(position.x, position.y)) return '请将兔窝放在场景范围内。'
@@ -382,9 +461,10 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     metabolism = energyMs = exerciseMs = bondMs = unattendedMs = lastOwnerInput = time = 0
     wasSleeping = false
     nextLook = 6000
+    nextAutoPlayAt = petAutoToyMinMs
     looks = 0
     leavingTable = false
-    for (const room of rooms) { room.toy = 0; room.awaitingPlay = false; room.foods.length = 0 }
+    for (let i = 0; i < rooms.length; i++) rooms[i] = emptyRoom()
   }
   return { use, start, pause, changeScene, reset }
 }

@@ -27,6 +27,9 @@ enum {
     STATUS_EMPTY,
     STATUS_STALE,
     STATUS_INVALID,
+    STATUS_BUSY,
+    PET_MULTI_TOY_GENERATION = 15,
+    PET_AUTONOMOUS_TOY_GENERATION = 16,
     PERFORMANCE_TIMEOUT_MS = 7000,
 };
 
@@ -39,6 +42,13 @@ static uint16_t response_size;
 static uint8_t active_menu;
 static bool pixels_dirty;
 static uint32_t generation;
+static uint8_t wire_toys(uint8_t scene, uint32_t pet_generation) {
+    const uint8_t placed = pet_care_get()->placed[scene];
+    if (pet_generation >= PET_MULTI_TOY_GENERATION) return placed;
+    if (pet_generation >= 14 && (placed & TOY_STRESS_BALL)) return TOY_STRESS_BALL;
+    return placed & TOY_CARROT;
+}
+
 static uint16_t held_buttons;
 static uint16_t pressed_buttons;
 static uint8_t performance_menu;
@@ -274,10 +284,13 @@ void screen_readback_poll(void) {
         }
     } else if (screen == PET_STATE || screen == PET_CONTROL) {
         const uint8_t command = (uint8_t)offset, value = (uint8_t)(offset >> 8);
-        const bool decor_supported = requested_generation >= 4 && requested_generation <= 13;
+        const bool known_generation = requested_generation <= PET_AUTONOMOUS_TOY_GENERATION;
+        const bool multi_toy = requested_generation >= PET_MULTI_TOY_GENERATION && known_generation;
+        const bool warehouse_supported = requested_generation >= 13 && known_generation;
+        const bool decor_supported = requested_generation >= 4 && known_generation;
         const bool move_hutch = screen == PET_CONTROL && decor_supported && command == 14;
-        const bool move_furniture = screen == PET_CONTROL && requested_generation == 13 && (command == 29 || command == 30);
-        const bool timed_action = screen == PET_CONTROL && requested_generation >= 11 && requested_generation <= 13 && command == 27;
+        const bool move_furniture = screen == PET_CONTROL && warehouse_supported && (command == 29 || command == 30);
+        const bool timed_action = screen == PET_CONTROL && requested_generation >= 11 && known_generation && command == 27;
         if (length || (!timed_action && ((move_hutch || move_furniture) ? offset >> 25 : offset > UINT16_MAX)) || (screen == PET_STATE && offset)) {
             status = STATUS_INVALID;
         } else {
@@ -285,16 +298,23 @@ void screen_readback_poll(void) {
                 if (timed_action) status = pet_mode_play_timed(offset >> 8);
                 else if (move_hutch) status = pet_mode_move_hutch((offset >> 8) & 511, offset >> 17);
                 else if (move_furniture) status = pet_mode_move_furniture(command - 29, (offset >> 8) & 511, offset >> 17);
-                else if (command >= 29 && command <= 32 && requested_generation != 13) status = STATUS_INVALID;
+                else if (command >= 29 && command <= 32 && !warehouse_supported) status = STATUS_INVALID;
+                else if (command == 33 && requested_generation != PET_AUTONOMOUS_TOY_GENERATION) status = STATUS_INVALID;
                 else if (command == 28 && requested_generation < 12) status = STATUS_INVALID;
-                else if (command >= 23 && command <= 26 && (requested_generation < 10 || requested_generation > 13)) status = STATUS_INVALID;
+                else if (command >= 23 && command <= 26 && (requested_generation < 10 || !known_generation)) status = STATUS_INVALID;
                 else if (!decor_supported && (command == 14 || command == 15)) status = STATUS_INVALID;
-                else if (command == 22 && (requested_generation < 5 || requested_generation > 13 || (requested_generation == 5 && value > 4))) status = STATUS_INVALID;
+                else if (command == 22 && (requested_generation < 5 || !known_generation || (requested_generation == 5 && value > 4))) status = STATUS_INVALID;
                 else if (requested_generation < 7 && command == 3 && value >= PET_STAND_WATCH) status = STATUS_INVALID;
-                else if ((requested_generation < 8 || requested_generation > 13) && command == 3 && value == PET_BINKY) status = STATUS_INVALID;
-                else if ((requested_generation < 9 || requested_generation > 13) && command == 3 && value >= PET_GROOM_FUR) status = STATUS_INVALID;
+                else if ((requested_generation < 8 || !known_generation) && command == 3 && value == PET_BINKY) status = STATUS_INVALID;
+                else if ((requested_generation < 9 || !known_generation) && command == 3 && value >= PET_GROOM_FUR) status = STATUS_INVALID;
                 else if (requested_generation <= 3 && value == 1 && (command == 7 || command == 11 || command == 13))
                     status = pet_mode_control(15, 0); /* Former rabbit_hutch toy now visits the decoration. */
+                else if (requested_generation < 14 &&
+                         (((command == 7 || command == 11 || command == 13) && value == TOY_STRESS_BALL) ||
+                          (command == 8 && (value & 15) == ITEM_STRESS_BALL))) status = STATUS_INVALID;
+                else if (!multi_toy && command == 13 && (value == TOY_CARROT || value == TOY_STRESS_BALL) &&
+                         (wire_toys(pet_care_get()->scene, requested_generation) & ~value) && pet_mode_is_active())
+                    status = STATUS_BUSY;
                 else if (command == 24 && value <= 100) status = pet_mode_control(command, 100 - value);
                 else status = pet_mode_control(command, value);
             }
@@ -302,7 +322,7 @@ void screen_readback_poll(void) {
             PetAction action = pet_mode_action();
             pixels[1] = (requested_generation < 7 && action >= PET_STAND_WATCH) ||
                         (requested_generation < 8 && action == PET_BINKY) ||
-                        ((requested_generation < 9 || requested_generation > 13) && action >= PET_GROOM_FUR) ? PET_IDLE : action;
+                        ((requested_generation < 9 || !known_generation) && action >= PET_GROOM_FUR) ? PET_IDLE : action;
             write_u16(pixels + 2, pet_mode_x());
             write_u32(pixels + 4, pet_mode_frames());
             pixels[8] = pet_mode_fruit();
@@ -310,7 +330,7 @@ void screen_readback_poll(void) {
             pixels[10] = pet_mode_season();
             pixels[11] = pet_mode_queue_depth();
             length = screen == PET_STATE ? 11 : 12;
-            if (screen == PET_CONTROL && requested_generation >= 2 && requested_generation <= 13) {
+            if (screen == PET_CONTROL && requested_generation >= 2 && known_generation) {
                 const PetCare *care = pet_care_get();
                 pixels[12] = care->satiety;
                 pixels[13] = 100 - care->energy; /* USB control frames encode fatigue. */
@@ -318,19 +338,23 @@ void screen_readback_poll(void) {
                 pixels[15] = care->affection;
                 pixels[16] = care->scene;
                 pixels[17] = pet_mode_active_toy();
-                if (requested_generation < 7 && pixels[17] == 3) pixels[17] = 0;
+                if ((requested_generation < 7 && pixels[17] == 3) ||
+                    (requested_generation < 14 && pixels[17] == TOY_STRESS_BALL)) pixels[17] = 0;
                 pixels[18] = pixels[17] ? pet_mode_toy_phase() : 0;
                 length = 19;
                 if (requested_generation >= 3) {
                     memcpy(pixels + 19, care->bindings, PET_KEY_COUNT);
+                    if (requested_generation < 14)
+                        for (uint8_t k = 0; k < PET_KEY_COUNT; k++)
+                            if (pixels[19 + k] == ITEM_STRESS_BALL) pixels[19 + k] = 0;
                     pixels[27] = (care->follow_time ? 1u : 0u) | (pet_mode_is_bedtime() ? 2u : 0u) |
                                  (requested_generation >= 12 && care->pendant_lamp ? 4u : 0u);
-                    if (requested_generation == 13)
+                    if (warehouse_supported)
                         pixels[27] |= 8u | (pet_mode_lamp_is_lit() ? 16u : 0u);
                     pixels[28] = pet_mode_minute();
-                    pixels[29] = care->placed[PET_GARDEN];
-                    pixels[30] = care->placed[PET_NURSERY];
-                    pixels[31] = pet_mode_toy_drop();
+                    pixels[29] = wire_toys(PET_GARDEN, requested_generation);
+                    pixels[30] = wire_toys(PET_NURSERY, requested_generation);
+                    pixels[31] = pet_mode_room_drop(care->scene, multi_toy ? TOY_CARROT : pixels[29 + care->scene]);
                     length = 32 + write_room_foods(pixels + 32, care->scene);
                     if (decor_supported) {
                         write_u16(pixels + length, care->hutch_x);
@@ -345,9 +369,17 @@ void screen_readback_poll(void) {
                             uint8_t other = care->scene == PET_GARDEN ? PET_NURSERY : PET_GARDEN;
                             pixels[length++] = pet_mode_pat_phase();
                             pixels[length++] = pet_mode_room_flags();
-                            pixels[length++] = pet_mode_room_drop(other);
+                            pixels[length++] = pet_mode_room_drop(other, multi_toy ? TOY_CARROT : pixels[29 + other]);
                             length += write_room_foods(pixels + length, other);
                             if (requested_generation == 7) pixels[length++] = 7;
+                            if (multi_toy) {
+                                pixels[length++] = pet_mode_room_drop(care->scene, TOY_STRESS_BALL);
+                                pixels[length++] = pet_mode_room_drop(other, TOY_STRESS_BALL);
+                            }
+                            if (requested_generation >= 14) {
+                                write_u16(pixels + length, pet_mode_ball_x());
+                                length += 2;
+                            }
                             if (requested_generation >= 11) {
                                 write_u16(pixels + length, pet_mode_timed_remaining());
                                 length += 2;
@@ -355,7 +387,7 @@ void screen_readback_poll(void) {
                             if (requested_generation >= 8) {
                                 write_u16(pixels + length, pet_mode_action_age());
                                 length += 2;
-                                if (requested_generation == 13) {
+                                if (warehouse_supported) {
                                     write_u16(pixels + length, care->table_x);
                                     pixels[length + 2] = care->table_y;
                                     write_u16(pixels + length + 3, care->lamp_x);

@@ -38,7 +38,8 @@ typedef enum {
     PET_EVENT_DECORATION_STARTED,
     PET_EVENT_DECORATION_FINISHED,
     PET_EVENT_DECORATION_MOVED,
-    PET_EVENT_HEAD_PETTED
+    PET_EVENT_HEAD_PETTED,
+    PET_EVENT_TOY_PLAY_REQUESTED
 } PetEventKind;
 
 typedef struct {
@@ -49,6 +50,7 @@ typedef struct {
 enum { PET_STATUS_OUT_OF_STOCK = 6 };
 
 enum { PET_EVENT_CAPACITY = 64, PET_EVENTS_PER_REPLY = 16, PET_API_CAPABILITY = 0x50 };
+enum { PET_TOY_REQUEST_PLACED = 0x80 };
 
 void pet_mode_restore(void);
 bool pet_mode_is_active(void);
@@ -78,6 +80,7 @@ uint8_t pet_mode_head_pat_ticks(uint8_t *kind);
 uint8_t pet_mode_season(void);
 uint8_t pet_mode_queue_depth(void);
 uint8_t pet_mode_active_toy(void);
+uint16_t pet_mode_ball_x(void);
 uint8_t pet_mode_toy_phase(void);
 enum { PET_FLOOR_CAPACITY = 8 };
 typedef struct {
@@ -87,7 +90,7 @@ typedef struct {
 uint8_t pet_mode_foods(PetFloorFood *out);
 uint8_t pet_mode_toy_drop(void);
 uint8_t pet_mode_room_foods(uint8_t scene, PetFloorFood *out);
-uint8_t pet_mode_room_drop(uint8_t scene);
+uint8_t pet_mode_room_drop(uint8_t scene, uint8_t toy);
 uint8_t pet_mode_room_flags(void);
 uint8_t pet_mode_control(uint8_t opcode, uint8_t value);
 uint8_t pet_mode_move_hutch(uint16_t x, uint16_t y);

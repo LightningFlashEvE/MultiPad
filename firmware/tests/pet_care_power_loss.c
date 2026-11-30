@@ -82,22 +82,25 @@ static void actual_changes_survive_unplug(void) {
     pet_care_init(W25Q128);
     stats(20, 13, 57, 57);
     tick(60000, false);
-    assert(programs == 2); /* Fatigue, metabolism and mood share one snapshot. */
-    pet_care_init(W25Q128);
-    stats(19, 12, 56, 57);
-    tick(PET_SLEEP_RECOVERY_MS - 1, true);
     assert(programs == 2);
-    tick(1, true);
+    stats(19, 13, 56, 57);
+    tick(60000, false);
+    assert(programs == 3); /* Energy, metabolism and mood share one snapshot. */
+    pet_care_init(W25Q128);
+    stats(18, 12, 55, 57);
+    tick(PET_SLEEP_RECOVERY_MS - 1, true);
     assert(programs == 3);
+    tick(1, true);
+    assert(programs == 4);
     now += 24u * 60 * 60 * 1000;
     pet_care_init(W25Q128); /* Pull power while sleeping, no exit-mode save. */
-    stats(19, 13, 56, 57);
+    stats(18, 13, 55, 57);
     tick(1, false);
-    stats(19, 13, 56, 57);
+    stats(18, 13, 55, 57);
     pet_care_adjust(100, 100, 100, 100);
     pet_care_adjust(1, 1, 1, 1);
     tick(20000, true);
-    assert(programs == 4); /* Clamped stats and unchanged ticks do not program flash. */
+    assert(programs == 5); /* Clamped stats and unchanged ticks do not program flash. */
     pet_care_init(W25Q128);
     stats(100, 100, 100, 100);
 }
@@ -201,14 +204,17 @@ static void sector_rotation_survives_unplug(void) {
     stats(65, 75, 70, 37);
 }
 
-static void exercise_charges_both_stats(void) {
+static void running_spends_energy_more_slowly_than_satiety(void) {
     new_flash();
-    pet_care_tick(20000, false, 1, false);
-    pet_care_tick(19999, false, 2, false);
+    pet_care_tick(29999, false, 2, false);
     stats(65, 75, 70, 35);
     pet_care_tick(1, false, 2, false);
+    stats(64, 75, 70, 35);
+    pet_care_tick(9999, false, 2, false);
+    stats(64, 75, 70, 35);
+    pet_care_tick(1, false, 2, false);
     stats(64, 74, 70, 35);
-    assert(flash[9] == 26); /* The record keeps the existing fatigue encoding. */
+    assert(flash[RECORD + 9] == 26); /* The record keeps the existing fatigue encoding. */
     pet_care_init(W25Q128);
     stats(64, 74, 70, 35);
     pet_care_tick(PET_SLEEP_RECOVERY_MS, true, 0, false);
@@ -221,14 +227,19 @@ static void unattended_care_declines_slowly(void) {
     pet_care_tick(59999, false, 2, true);
     stats(65, 75, 70, 35);
     pet_care_tick(1, false, 2, true);
-    stats(64, 74, 69, 34);
+    stats(64, 75, 69, 34);
+    pet_care_tick(60000, false, 0, true);
+    pet_care_tick(59999, false, 0, true);
+    stats(64, 75, 69, 34);
+    pet_care_tick(1, false, 0, true);
+    stats(63, 74, 68, 33);
     pet_care_tick(60000, false, 0, true);
     pet_care_tick(1, false, 0, false); /* The owner returned, clearing partial neglect time. */
     pet_care_tick(60000, false, 0, true);
-    stats(64, 74, 69, 34);
+    stats(63, 74, 68, 33);
     pet_care_tick(60000, false, 0, true);
     pet_care_init(W25Q128);
-    stats(63, 73, 68, 33);
+    stats(62, 74, 67, 32);
 }
 
 static void sleep_restores_energy_even_while_unattended(void) {
@@ -279,6 +290,25 @@ static void display_mode_survives_reboot(void) {
     stats(65, 75, 70, 35);
 }
 
+static void ball_placement_and_binding_survive_reboot(void) {
+    new_flash();
+    pet_care_bind(2, ITEM_STRESS_BALL);
+    pet_care_set_toys(PET_NURSERY, TOY_STRESS_BALL);
+    assert(flash[last_program - FIRST * SECTOR + 23] == 0);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->bindings[2] == ITEM_STRESS_BALL);
+    assert(pet_care_get()->placed[PET_NURSERY] == TOY_STRESS_BALL);
+    assert(pet_care_get()->placed[PET_GARDEN] == 0);
+    pet_care_set_toys(PET_NURSERY, ROOM_TOYS);
+    assert(flash[last_program - FIRST * SECTOR + 23] == TOY_CARROT);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->placed[PET_NURSERY] == ROOM_TOYS);
+    pet_care_set_toys(PET_NURSERY, TOY_CARROT);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->placed[PET_NURSERY] == TOY_CARROT);
+    stats(65, 75, 70, 35);
+}
+
 static void legacy_furniture_and_warehouse_survive_reboot(void) {
     new_flash();
     uint8_t *old = flash + 32;
@@ -316,8 +346,9 @@ int main(void) {
     legacy_furniture_and_warehouse_survive_reboot();
     pendant_lamp_persists();
     display_mode_survives_reboot();
+    ball_placement_and_binding_survive_reboot();
     unattended_care_declines_slowly();
-    exercise_charges_both_stats();
+    running_spends_energy_more_slowly_than_satiety();
     actual_changes_survive_unplug();
     affection_only_decays_over_time();
     new_flash();
