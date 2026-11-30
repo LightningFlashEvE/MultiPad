@@ -529,6 +529,33 @@ static void dropping_the_ball_invites_the_sleeping_rabbit(void) {
     assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
 }
 
+static void idle_rabbit_revisits_persisted_room_toys(void) {
+    const uint8_t toys[] = { TOY_CARROT, TOY_STRESS_BALL };
+    for (unsigned i = 0; i < sizeof(toys); i++) {
+        const uint8_t toy = toys[i];
+        assert(pet_mode_control(1, 0) == 0);
+        pet_care_set_scene(PET_GARDEN);
+        pet_care_set_toy(PET_GARDEN, toy);
+        pet_care_adjust(100, 100, 100, 0);
+        const uint8_t affection = pet_care_get()->affection;
+        assert(pet_mode_control(1, 1) == 0);
+        for (unsigned elapsed = 0; elapsed < 24000; elapsed += 100) {
+            advance(100);
+            assert(pet_mode_active_toy() != toy);
+        }
+        for (unsigned elapsed = 0; elapsed < 40000 && pet_mode_active_toy() != toy; elapsed++) advance(1);
+        assert(pet_mode_active_toy() == toy);
+        for (unsigned elapsed = 0; elapsed < 8000 && pet_mode_active_toy() == toy; elapsed++) advance(1);
+        assert(pet_mode_active_toy() != toy && pet_care_get()->placed[PET_GARDEN] == toy);
+        assert(pet_care_get()->affection == affection);
+        for (unsigned elapsed = 0; elapsed < 24000; elapsed += 100) {
+            advance(100);
+            assert(pet_mode_active_toy() != toy);
+        }
+    }
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
@@ -617,6 +644,7 @@ int main(void) {
     held_stroke_stays_at_the_end_of_its_travel();
     rabbit_pushes_and_hugs_the_stress_ball();
     dropping_the_ball_invites_the_sleeping_rabbit();
+    idle_rabbit_revisits_persisted_room_toys();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

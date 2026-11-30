@@ -17,6 +17,9 @@ enum {
     GAZE_OWNER_MS = 8000,
     AUTO_SLEEP_ENERGY = 40,
     RECOVERED_ENERGY = 70,
+    AUTO_TOY_MIN_MS = 25000,
+    AUTO_TOY_SPREAD_MS = 20000,
+    AUTO_TOY_OWNER_QUIET_MS = 10000,
     ENCODER_HOLD_MS = 1200,
     HEAD_PAT_MS = 1200,
     RUB_REWARD_MS = 3000,
@@ -68,6 +71,7 @@ static int16_t dance_origin;
 static int8_t dance_direction;
 static uint32_t dance_random = 0x41c64e6d;
 static uint32_t action_since, last_input, last_owner_input, last_frame, last_motion, frames;
+static uint32_t toy_cooldown_since, toy_cooldown_ms;
 static int16_t x, y, last_x, approach_x, approach_y;
 static uint16_t approach_travel, approach_distance;
 static int8_t direction;
@@ -145,6 +149,11 @@ static int8_t ball_direction;
 
 static bool is_room_toy(uint8_t id) { return id == TOY_CARROT || id == TOY_STRESS_BALL; }
 
+static void defer_auto_play(uint32_t now) {
+    toy_cooldown_since = now;
+    toy_cooldown_ms = AUTO_TOY_MIN_MS + (dance_random >> 16) % (AUTO_TOY_SPREAD_MS + 1);
+}
+
 uint16_t pet_mode_ball_x(void) {
     uint16_t ball = current_floor()->ball_x;
     return ball ? ball : BALL_HOME_X;
@@ -216,7 +225,9 @@ static void change_background(uint8_t scene, uint8_t source) {
 
 static void end_toy(bool interrupted, uint8_t source, uint32_t now) {
     if (!active_toy) return;
-    record_event(is_room_toy(active_toy->id) ? PET_EVENT_TOY_FINISHED : PET_EVENT_DECORATION_FINISHED,
+    const bool room_toy = is_room_toy(active_toy->id);
+    if (room_toy) defer_auto_play(now);
+    record_event(room_toy ? PET_EVENT_TOY_FINISHED : PET_EVENT_DECORATION_FINISHED,
                  active_toy->id, source, interrupted);
     bool leave_table = !interrupted && active_toy->id == NURSERY_TABLE;
     active_toy = NULL;
@@ -274,6 +285,7 @@ static void place_toy(uint8_t id, uint8_t source, uint32_t now) {
         record_event(PET_EVENT_TOY_REMOVED, previous, source, scene);
     }
     pet_care_set_toy(scene, id);
+    defer_auto_play(now);
     if (id == TOY_STRESS_BALL) floor->ball_x = BALL_HOME_X;
     floor->awaiting_play = floor->toy_falling = id != 0;
     floor->toy_dropped_at = last_owner_input = last_input = now;
@@ -341,6 +353,7 @@ static void start_mode(uint32_t now) {
     direction = 1;
     frames = walk_remainder = 0;
     last_owner_input = last_input = last_frame = last_motion = now;
+    defer_auto_play(now);
     fruit = keys_seen = walk_stops = 0;
     redraw_scene = true;
     set_action(PET_WALK, now);
@@ -825,7 +838,8 @@ static void update_action(uint32_t now, uint32_t step_ms) {
     }
     const bool food_ready = wants_food() && floor->count && floor->foods[0].stage == FOOD_LANDED;
     const bool very_hungry = pet_care_get()->satiety <= 25;
-    if (food_ready && (bedtime || very_hungry)) end_toy(true, SOURCE_AUTOMATIC, now);
+    const bool playing_on_own = active_toy && toy_source == SOURCE_AUTOMATIC && is_room_toy(active_toy->id);
+    if (food_ready && (bedtime || very_hungry || playing_on_own)) end_toy(true, SOURCE_AUTOMATIC, now);
     if (ball_requested && !floor->toy_falling && !fruit && action != PET_BINKY && !(floor->count && wants_food())) {
         if (active_toy) end_toy(true, floor->toy_source, now);
         start_toy(find_toy(TOY_STRESS_BALL), false, floor->toy_source, now);
@@ -955,8 +969,15 @@ static void update_action(uint32_t now, uint32_t step_ms) {
             break;
     }
 
-    if (pet_care_get()->energy <= AUTO_SLEEP_ENERGY && (!floor->count || !wants_food()) && now - last_input >= SLEEP_AFTER_MS) {
+    const PetCare *care = pet_care_get();
+    const uint8_t room_toy = care->placed[care->scene];
+    const bool food_waiting = floor->count && wants_food();
+    if (care->energy <= AUTO_SLEEP_ENERGY && !food_waiting && now - last_input >= SLEEP_AFTER_MS) {
         visit_hutch(true, SOURCE_AUTOMATIC, now);
+    } else if (is_room_toy(room_toy) && !floor->toy_falling && !food_waiting && !very_hungry &&
+               care->energy > AUTO_SLEEP_ENERGY && now - last_owner_input >= AUTO_TOY_OWNER_QUIET_MS &&
+               now - toy_cooldown_since >= toy_cooldown_ms) {
+        start_toy(find_toy(room_toy), false, SOURCE_AUTOMATIC, now);
     } else if (action == PET_IDLE) {
         if (elapsed >= 1700) {
             if (x <= WALK_MIN) direction = 1;

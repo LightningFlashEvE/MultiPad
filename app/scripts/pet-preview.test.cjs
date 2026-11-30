@@ -73,6 +73,34 @@ test('placing the ball wakes a happy rabbit after it lands and replay waits for 
   assert.equal(state.activeToy, catalog.stressBallToy)
 })
 
+test('a happy rabbit revisits deployed toys on its own after a cooldown', () => {
+  for (const toy of [2, catalog.stressBallToy]) {
+    const { world, state, tick } = preview(100)
+    world.use(25, 100)
+    assert.equal(world.use(7, toy), '')
+    if (toy === catalog.stressBallToy) {
+      for (let i = 0; i < 200 && state.activeToy !== toy; i++) tick(25)
+      assert.equal(state.activeToy, toy)
+      for (let i = 0; i < 300 && state.activeToy === toy; i++) tick(25)
+    }
+    const affection = state.stats.affection
+    for (let i = 0; i < 960; i++) {
+      tick(25)
+      assert.notEqual(state.activeToy, toy)
+    }
+    for (let i = 0; i < 1600 && state.activeToy !== toy; i++) tick(25)
+    assert.equal(state.activeToy, toy)
+    for (let i = 0; i < 300 && state.activeToy === toy; i++) tick(25)
+    assert.equal(state.stats.affection, affection)
+    assert.equal(state.deployedToys[0], toy)
+    assert.equal(world.use(7, toy), '')
+    for (let i = 0; i < 2600; i++) {
+      tick(25)
+      assert.notEqual(state.activeToy, toy)
+    }
+  }
+})
+
 function preview(satiety = 65) {
   let now = 0
   let update
