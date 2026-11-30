@@ -151,7 +151,7 @@ export const petToys = [
   { id: 'carrot_toy', itemId: 10, wireId: 2, kind: 'toy', minGeneration: 3, scenes: petScenes,
     label: '胡萝卜玩具', description: '走近胡萝卜，用鼻尖推着玩。' },
   { id: 'stress_ball', itemId: stressBallItem, wireId: stressBallToy, kind: 'toy', minGeneration: petBallGeneration, scenes: petScenes,
-    label: '兔兔解压球', description: '兔兔会用头把球推着走，爬上去趴一会儿，再滑下来。' }
+    label: '兔兔解压球', description: '兔兔会用鼻尖推球，再用前爪抱住球、趴一会儿。' }
 ] as const
 export const petRoomItems = [...petDecorations, ...petToys] as const
 
@@ -172,26 +172,29 @@ export const petItems = [
 export type PetToyId = typeof petRoomItems[number]['id']
 export const petToyIds = petRoomItems.map(item => item.id) as [PetToyId, ...PetToyId[]]
 export const petToyPhases = ['idle', 'approaching', 'using'] as const
-export const stressBall = { x: 174, y: 129, radius: 10, contact: 25, push: 1500, mount: 450, ride: 1550, dismount: 400 } as const
+export const stressBall = {
+  x: 174, y: 127, contact: 30, embrace: 16, travel: 44,
+  push: 1500, reach: 450, hug: 1550, release: 400,
+} as const
+
+export function stressBallPhase(age: number) {
+  const { push, reach, hug } = stressBall
+  const hold = push + reach
+  const release = hold + hug
+  if (age < push) return { clip: 'walk', elapsed: age, squash: 0 } as const
+  if (age < hold) return { clip: 'ball_reach', elapsed: age - push, squash: age < hold - 125 ? 0 : 1 } as const
+  if (age < release) return { clip: 'ball_hug', elapsed: age - hold, squash: age < hold + 125 ? 2 : 3 } as const
+  return { clip: 'ball_release', elapsed: age - release, squash: Math.max(0, 2 - Math.floor((age - release) / 100)) } as const
+}
 
 export function stressBallMotion(origin: number, facing: number, age: number) {
-  const { push, mount, ride, dismount, contact } = stressBall
-  const end = origin + facing * 44
-  if (age < push) {
-    const ballX = origin + facing * Math.trunc(44 * age / push)
-    return { ballX, x: ballX - facing * contact, y: 139 }
-  }
-  age -= push
-  if (age < mount) return { ballX: end, x: end - facing * (contact - Math.trunc(contact * age / mount)),
-    y: 139 - Math.trunc(20 * age / mount) - Math.trunc(36 * age * (mount - age) / (mount * mount)) }
-  age -= mount
-  if (age < ride) {
-    const ballX = end + facing * Math.trunc(14 * age / ride)
-    return { ballX, x: ballX, y: 119 }
-  }
-  const progress = Math.min(1, (age - ride) / dismount)
-  const ballX = end + facing * 14
-  return { ballX, x: ballX + facing * Math.trunc(contact * progress), y: 119 + Math.trunc(20 * progress) }
+  const { push, reach, release, contact, embrace, travel } = stressBall
+  const { clip, elapsed } = stressBallPhase(age)
+  const ballX = origin + facing * Math.trunc(travel * Math.min(age, push) / push)
+  const gap = contact - embrace
+  const distance = clip === 'walk' ? contact : clip === 'ball_reach' ? contact - Math.trunc(gap * elapsed / reach)
+    : clip === 'ball_hug' ? embrace : embrace + Math.trunc(gap * Math.min(elapsed, release) / release)
+  return { ballX, x: ballX - facing * distance, y: 139 }
 }
 
 export function readStressBallX(p: Uint8Array, generation: number) {

@@ -230,7 +230,7 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
           if (move(target, dt * .078)) { play.usingAt = time; pet.facing = play.ball.facing }
         } else if (move(151, dt * .078)) play.usingAt = time
       } else if (!play.bedtime && time - play.usingAt >= (hutch ? 4500 : play.item === 3 ? 3400 :
-          play.ball ? stressBall.push + stressBall.mount + stressBall.ride + stressBall.dismount : 2400)) {
+          play.ball ? stressBall.push + stressBall.reach + stressBall.hug + stressBall.release : 2400)) {
         leavingTable = play.item === 3
         if (hutch) reward(0, 12, 0, 0)
         else if (play.item === 2 || play.ball) reward(-1, -2, 6, 1)

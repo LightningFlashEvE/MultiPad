@@ -58,7 +58,7 @@ typedef struct {
     uint32_t elapsed;
     PetFloorFood foods[PET_FLOOR_CAPACITY];
     uint8_t food_count, hour, minute, season, scene, visible_toy, using_toy, drop;
-    uint8_t pat_kind, pat_phase, stock_notice;
+    uint8_t pat_kind, pat_phase, stock_notice, ball_squash;
     bool bowl, patting, lamp_installed, lamp_lit;
 } PetFrame;
 
@@ -118,8 +118,9 @@ static uint8_t event_count;
 enum { SOURCE_AUTOMATIC, SOURCE_PHYSICAL, SOURCE_MCP };
 enum { TOY_IDLE, TOY_APPROACHING, TOY_USING };
 enum { TOY_RABBIT_HUTCH = 1, NURSERY_TABLE = 3, ANY_SCENE = 255, CARROT_X = 174, CARROT_Y = 131 };
-enum { BALL_HOME_X = 174, BALL_Y = 129, BALL_RADIUS = 10, BALL_CONTACT = 25, BALL_PUSH_MS = 1500,
-       BALL_MOUNT_MS = 450, BALL_RIDE_MS = 1550, BALL_DISMOUNT_MS = 400 };
+enum { BALL_HOME_X = 174, BALL_Y = 127, BALL_HALF_WIDTH = 13, BALL_HALF_HEIGHT = 12, BALL_PUSH_TRAVEL = 44,
+       BALL_CONTACT = 30, BALL_EMBRACE = 16, BALL_PUSH_MS = 1500, BALL_REACH_MS = 450, BALL_HUG_MS = 1550,
+       BALL_RELEASE_MS = 400, BALL_HUG_AT = BALL_PUSH_MS + BALL_REACH_MS, BALL_RELEASE_AT = BALL_HUG_AT + BALL_HUG_MS };
 enum { OK = 0, INVALID = 3, BUSY = 4, INACTIVE = 5 };
 
 typedef struct {
@@ -135,7 +136,7 @@ static const PetToy toys[] = {
     {TOY_RABBIT_HUTCH, PET_NURSERY, 0, -1, PET_SLEEP, 4500, 12},
     {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -2},
     {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0},
-    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_PUSH_MS + BALL_MOUNT_MS + BALL_RIDE_MS + BALL_DISMOUNT_MS, -2}
+    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_RELEASE_AT + BALL_RELEASE_MS, -2}
 };
 static const PetToy *active_toy;
 static uint8_t toy_phase, toy_source, walk_stops;
@@ -769,25 +770,19 @@ static bool move_in_garden(uint32_t step_ms, uint8_t speed) {
 }
 
 static void update_ball_play(PetFloor *floor, uint32_t elapsed) {
-    const int16_t end = ball_origin + ball_direction * 44;
+    const int gap = BALL_CONTACT - BALL_EMBRACE;
+    int distance = BALL_EMBRACE;
     if (elapsed < BALL_PUSH_MS) {
-        floor->ball_x = ball_origin + ball_direction * (int)(44 * elapsed / BALL_PUSH_MS);
-        x = (int)floor->ball_x - ball_direction * BALL_CONTACT;
-    } else if ((elapsed -= BALL_PUSH_MS) < BALL_MOUNT_MS) {
-        floor->ball_x = end;
-        x = end - ball_direction * (BALL_CONTACT - (int)(BALL_CONTACT * elapsed / BALL_MOUNT_MS));
-        y = GROUND - (int)(20 * elapsed / BALL_MOUNT_MS)
-            - (int)(36 * elapsed * (BALL_MOUNT_MS - elapsed) / (BALL_MOUNT_MS * BALL_MOUNT_MS));
-    } else if ((elapsed -= BALL_MOUNT_MS) < BALL_RIDE_MS) {
-        floor->ball_x = end + ball_direction * (int)(14 * elapsed / BALL_RIDE_MS);
-        x = floor->ball_x;
-        y = GROUND - 20;
+        floor->ball_x = ball_origin + ball_direction * (int)(BALL_PUSH_TRAVEL * elapsed / BALL_PUSH_MS);
+        distance = BALL_CONTACT;
     } else {
-        elapsed -= BALL_RIDE_MS;
-        floor->ball_x = end + ball_direction * 14;
-        x = (int)floor->ball_x + ball_direction * (int)(BALL_CONTACT * elapsed / BALL_DISMOUNT_MS);
-        y = GROUND - 20 + (int)(20 * elapsed / BALL_DISMOUNT_MS);
+        floor->ball_x = ball_origin + ball_direction * BALL_PUSH_TRAVEL;
+        if (elapsed < BALL_HUG_AT)
+            distance = BALL_CONTACT - (int)(gap * (elapsed - BALL_PUSH_MS) / BALL_REACH_MS);
+        else if (elapsed >= BALL_RELEASE_AT)
+            distance += (int)(gap * (elapsed - BALL_RELEASE_AT) / BALL_RELEASE_MS);
     }
+    x = (int)floor->ball_x - ball_direction * distance;
 }
 
 static void update_action(uint32_t now, uint32_t step_ms) {
@@ -1075,8 +1070,10 @@ static int drop_offset(uint8_t progress) {
 static void include_toy(DirtyArea *area, const PetFrame *f) {
     if (f->visible_toy == TOY_CARROT)
         include_rect(area, CARROT_X - 10, CARROT_Y - 12 + drop_offset(f->drop), 28);
-    if (f->visible_toy == TOY_STRESS_BALL)
-        include_rect(area, f->ball_x - BALL_RADIUS, BALL_Y - BALL_RADIUS + drop_offset(f->drop), 2 * BALL_RADIUS + 1);
+    if (f->visible_toy == TOY_STRESS_BALL) {
+        const int radius = BALL_HALF_WIDTH + f->ball_squash;
+        include_rect(area, f->ball_x - radius, BALL_Y - BALL_HALF_HEIGHT + drop_offset(f->drop), 2 * radius + 1);
+    }
 }
 
 static int16_t pat_brow_x(const PetFrame *f) {
@@ -1112,18 +1109,25 @@ static void begin_frame(uint32_t now) {
         .lamp_installed = lamp, .lamp_lit = lamp && pet_mode_lamp_is_lit()
     };
     if (using == TOY_STRESS_BALL) {
-        if (elapsed >= BALL_PUSH_MS + BALL_MOUNT_MS) {
-            const bool riding = elapsed < BALL_PUSH_MS + BALL_MOUNT_MS + BALL_RIDE_MS;
-            next.sprite = sprite_frame(riding ? RABBIT_SLEEP : RABBIT_JUMP, elapsed);
-        } else if (elapsed >= BALL_PUSH_MS) next.sprite = sprite_frame(RABBIT_JUMP, elapsed - BALL_PUSH_MS);
-        else next.y += 3;
+        if (elapsed < BALL_PUSH_MS) next.y += 3;
+        else if (elapsed < BALL_HUG_AT) {
+            next.sprite = sprite_frame(RABBIT_BALL_REACH, elapsed - BALL_PUSH_MS);
+            next.ball_squash = elapsed >= BALL_HUG_AT - 125;
+        } else if (elapsed < BALL_RELEASE_AT) {
+            next.sprite = sprite_frame(RABBIT_BALL_HUG, elapsed - BALL_HUG_AT);
+            next.ball_squash = elapsed < BALL_HUG_AT + 125 ? 2 : 3;
+        } else {
+            const unsigned release_age = elapsed - BALL_RELEASE_AT;
+            next.sprite = sprite_frame(RABBIT_BALL_RELEASE, release_age);
+            next.ball_squash = release_age < 200 ? 2 - release_age / 100 : 0;
+        }
     }
     uint16_t remaining = head_pat_remaining(now);
     if (remaining) {
         next.patting = true;
         /* Both mirrored poses keep the stroke moving along the same screen axis. */
         if (head_pat_kind) next.pat_kind = next.direction > 0 ? 1 : 2;
-        if (action != PET_SLEEP) next.sprite = sprite_frame(RABBIT_IDLE, 0);
+        if (action != PET_SLEEP && using != TOY_STRESS_BALL) next.sprite = sprite_frame(RABBIT_IDLE, 0);
         next.pat_phase = pet_mode_pat_phase();
         if (head_pat_contact[next.pat_phase]) next.sprite = head_pat_touch_pose[next.sprite];
     }
@@ -1134,7 +1138,8 @@ static void begin_frame(uint32_t now) {
     if (next.bottom > LCD_HEIGHT) next.bottom = LCD_HEIGHT;
     include_pat(&area, &frame);
     include_pat(&area, &next);
-    if (next.visible_toy != frame.visible_toy || next.drop != frame.drop || next.ball_x != frame.ball_x) {
+    if (next.visible_toy != frame.visible_toy || next.drop != frame.drop || next.ball_x != frame.ball_x ||
+        next.ball_squash != frame.ball_squash) {
         include_toy(&area, &frame);
         include_toy(&area, &next);
     }
@@ -1267,15 +1272,20 @@ static void paint_fruit(uint8_t *line, uint16_t row, const PetFloorFood *food) {
 }
 
 static void paint_stress_ball(uint8_t *line, uint16_t row) {
-    const int dy = (int)row - BALL_Y - drop_offset(frame.drop);
-    if (abs(dy) > BALL_RADIUS) return;
+    const int rx = BALL_HALF_WIDTH + frame.ball_squash, ry = BALL_HALF_HEIGHT - frame.ball_squash;
+    const int dy = (int)row - BALL_Y - frame.ball_squash - drop_offset(frame.drop);
+    if (abs(dy) > ry) return;
+    const int edge = rx * rx * ry * ry;
     const int rotation = (frame.ball_x / 4) % 7 - 3;
-    for (int dx = -BALL_RADIUS; dx <= BALL_RADIUS; dx++) {
-        const int distance = dx * dx + dy * dy;
-        if (distance > 100) continue;
-        uint16_t color = distance >= 84 ? HEX565(0x3c6070) : dy >= 5 ? HEX565(0x498e8c) : HEX565(0x77c9b8);
-        if (distance < 84 && ((dx + 3) * (dx + 3) + (dy + 4) * (dy + 4) <= 7 || dx == rotation - dy / 2))
-            color = HEX565(0xb4e7ce);
+    const int seam = rotation + (dy + 3) * (dy + 3) / 30 - 2;
+    for (int dx = -rx; dx <= rx; dx++) {
+        const int distance = dx * dx * ry * ry + dy * dy * rx * rx;
+        if (distance > edge) continue;
+        uint16_t color = HEX565(0x83bda8);
+        if (distance * 6 >= edge * 5) color = HEX565(0x456970);
+        else if (dx == seam) color = HEX565(0x659c91);
+        else if (dx == seam - 1 || (dx + 5) * (dx + 5) + (dy + 4) * (dy + 4) <= 13) color = HEX565(0xa9d9bf);
+        else if (dy >= 4) color = HEX565(0x59998e);
         paint_span(line, frame.ball_x + dx, frame.ball_x + dx + 1, color);
     }
 }

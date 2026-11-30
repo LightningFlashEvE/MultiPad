@@ -1,12 +1,18 @@
 export type PetAction = 'idle' | 'walk' | 'sleep' | 'eat' | 'react' | 'run' | 'flee' | 'blink' |
   'daydream' | 'trip_angry' | 'gaze_owner' | 'stand_watch' | 'inspect_table' | 'binky' | 'groom_fur' | 'groom_ear'
 
-export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, rotation = Math.floor(x / 4) % 7 - 3) {
-  for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) {
-    const distance = dx * dx + dy * dy
-    if (distance > 100) continue
-    const highlight = (dx + 3) ** 2 + (dy + 4) ** 2 <= 7 || dx === rotation - Math.trunc(dy / 2)
-    rect(ctx, distance >= 84 ? '#3c6070' : highlight ? '#b4e7ce' : dy >= 5 ? '#498e8c' : '#77c9b8', x + dx, y + dy, 1, 1)
+export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0) {
+  const rx = 13 + squash, ry = 12 - squash
+  const edge = rx * rx * ry * ry
+  const rotation = Math.floor(x / 4) % 7 - 3
+  for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
+    const distance = dx * dx * ry * ry + dy * dy * rx * rx
+    if (distance > edge) continue
+    const seam = rotation + Math.trunc((dy + 3) * (dy + 3) / 30) - 2
+    const color = distance * 6 >= edge * 5 ? '#456970'
+      : dx === seam ? '#659c91' : dx === seam - 1 || (dx + 5) ** 2 + (dy + 4) ** 2 <= 13 ? '#a9d9bf'
+        : dy >= 4 ? '#59998e' : '#83bda8'
+    rect(ctx, color, x + dx, y + squash + dy, 1, 1)
   }
 }
 

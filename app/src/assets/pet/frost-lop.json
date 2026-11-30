@@ -259,6 +259,23 @@
         4
       ],
       "loop": false
+    },
+    "ball_reach": {
+      "first": 18,
+      "poses": [18, 89, 90, 91],
+      "ticks": [1, 2, 2, 3],
+      "loop": false
+    },
+    "ball_hug": {
+      "first": 91,
+      "ticks": [6, 7],
+      "loop": true
+    },
+    "ball_release": {
+      "first": 91,
+      "poses": [91, 90, 89, 18],
+      "ticks": [1, 1, 2, 3],
+      "loop": false
     }
   },
   "biteMouth": [

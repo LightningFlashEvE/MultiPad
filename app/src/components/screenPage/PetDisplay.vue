@@ -6,7 +6,7 @@ import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
 import type { HutchPosition, PetState } from './petDisplay'
 import { binkyMotion, createPetActionClock, petActions, petFurniture, petLampIsLit, petRunDurationMs, petRunPosition, petSceneLabels, petScenes, petWarehouseGeneration,
-  stressBall, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
+  stressBall, stressBallPhase, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
 
 const props = defineProps<{ state: PetState; connected: boolean; editableDecoration?: boolean; decorationBusy?: boolean;
   decorationGeneration?: number; selectedFurniture?: PetFurnitureId }>()
@@ -189,9 +189,9 @@ onMounted(() => {
     const touched = now < patUntil && props.state.headPatPhase !== undefined
     const ballPlaying = activeToy === stressBallToy && toyPhase === 2
     const ballAge = props.state.actionAgeMs ?? 0
-    const ballRiding = ballAge >= stressBall.push + stressBall.mount && ballAge < stressBall.push + stressBall.mount + stressBall.ride
+    const ballPose = ballPlaying ? stressBallPhase(ballAge) : undefined
     const clip: PetAction = touched && stateAction !== 'sleep' ? 'idle' : ballPlaying
-      ? ballRiding ? 'sleep' : ballAge < stressBall.push ? 'walk' : 'react' : stateAction === 'fetch' ? 'walk' :
+      ? 'walk' : stateAction === 'fetch' ? 'walk' :
       stateAction === 'fall' || stateAction === 'jump' ? 'react' : stateAction
     const running = clip === 'run'
     const roaming = clip === 'walk' || clip === 'flee'
@@ -222,7 +222,7 @@ onMounted(() => {
     if (playingCarrot && toyPhase === 2) { x = 151; direction = 1 }
     if (ballPlaying) { x = position; direction = facing }
     let rabbitY = resting ? home.y : (props.state.rabbitY ?? 139)
-    if (ballPlaying && ballAge < stressBall.push) rabbitY += 3
+    if (ballPose?.clip === 'walk') rabbitY += 3
     const shadowY = rabbitY
     if (stateAction === 'binky' && wireAge !== undefined) {
       const observed = binkyMotion(wireAge), animated = binkyMotion(elapsed)
@@ -269,7 +269,8 @@ onMounted(() => {
       drawCarrotToy(display!, playingCarrot && toyPhase === 2, elapsed)
       display!.restore()
     }
-    if (deployed === stressBallToy) drawStressBall(display!, props.state.ballX ?? stressBall.x, stressBall.y + dy)
+    if (deployed === stressBallToy)
+      drawStressBall(display!, props.state.ballX ?? stressBall.x, stressBall.y + dy, ballPose?.squash)
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
       ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined
     const drawFood = (id: number, cx: number, cy: number) =>
@@ -284,7 +285,7 @@ onMounted(() => {
         drawFood(food.id, food.x, y)
       }
     }
-    const pose = drawRabbit(display!, atlas, Math.round(x), rabbitY, direction, clip, elapsed, phase)
+    const pose = drawRabbit(display!, atlas, Math.round(x), rabbitY, direction, ballPose?.clip ?? clip, ballPose?.elapsed ?? elapsed, phase)
     if (resting) display!.drawImage(hutch, 21, 63, 40, 4, home.x - 20, home.y - 6, 40, 4)
     if (eating && items.complete && items.naturalWidth) {
       const bite = pose === undefined ? undefined : bitePosition(Math.round(x), rabbitY, direction, pose)
