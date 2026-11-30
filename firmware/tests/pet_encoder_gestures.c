@@ -499,11 +499,15 @@ static void rabbit_pushes_and_hugs_the_stress_ball(void) {
     assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL && pet_mode_toy_drop() < 100);
     for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
     assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_toy_phase() == 2);
+    const uint32_t push_start_frame = pet_mode_frames();
     advance(900);
+    assert(pet_mode_frames() - push_start_frame >= 34);
     assert(pet_mode_ball_x() > 174 && pet_mode_ball_x() - pet_mode_x() == 30 && pet_mode_y() == 139);
     advance(1300);
     assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() == 6 && pet_mode_y() == 139);
+    const uint32_t hold_start_frame = pet_mode_frames();
     advance(600);
+    assert(pet_mode_frames() - hold_start_frame <= 13);
     assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() == 6);
     advance(2200);
     assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_ball_x() - pet_mode_x() == 6);

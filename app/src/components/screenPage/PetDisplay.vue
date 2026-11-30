@@ -6,7 +6,7 @@ import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
 import type { HutchPosition, PetState } from './petDisplay'
 import { binkyMotion, createPetActionClock, petActions, petFurniture, petLampIsLit, petRunDurationMs, petRunPosition, petSceneLabels, petScenes, petWarehouseGeneration,
-  stressBall, stressBallPhase, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
+  projectStressBallMotion, stressBall, stressBallPhase, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
 
 const props = defineProps<{ state: PetState; connected: boolean; editableDecoration?: boolean; decorationBusy?: boolean;
   decorationGeneration?: number; selectedFurniture?: PetFurnitureId }>()
@@ -188,7 +188,10 @@ onMounted(() => {
     const stateAction = petActions[action] ?? 'idle'
     const touched = now < patUntil && props.state.headPatPhase !== undefined
     const ballPlaying = activeToy === stressBallToy && toyPhase === 2
-    const ballAge = props.state.actionAgeMs ?? 0
+    const wireAge = props.state.actionAgeMs
+    // The push starts a new action clock even when the device still reports walking.
+    const elapsed = actionClock(ballPlaying ? -1 : action, wireAge, touched, now)
+    const ballAge = wireAge === undefined ? 0 : touched ? wireAge : Math.min(elapsed, wireAge + 240)
     const ballPose = ballPlaying ? stressBallPhase(ballAge) : undefined
     const clip: PetAction = touched && stateAction !== 'sleep' ? 'idle' : ballPlaying
       ? 'walk' : stateAction === 'fetch' ? 'walk' :
@@ -197,9 +200,10 @@ onMounted(() => {
     const roaming = clip === 'walk' || clip === 'flee'
     const playingCarrot = activeToy === 2
     const followingFood = !!foods?.length && (stateAction === 'fetch' || stateAction === 'eat')
-    const wireAge = props.state.actionAgeMs
-    const elapsed = actionClock(action, wireAge, touched, now)
     const facing = props.state.facing ?? direction
+    const sampledBallX = props.state.ballX ?? stressBall.x
+    const ballMotion = ballPlaying && !touched && wireAge !== undefined && props.state.ballX !== undefined
+      ? projectStressBallMotion(sampledBallX, facing, wireAge, ballAge) : undefined
     const target = running ? (props.connected
       ? petRunPosition(position, facing, Math.min(now - sampleAt, 180, petRunDurationMs - (wireAge ?? 0)))
       : position)
@@ -220,7 +224,7 @@ onMounted(() => {
     if (activeToy === 3 && toyPhase === 2) { x = position; direction = -1 }
     if (resting) { x = home.x; direction = -1 }
     if (playingCarrot && toyPhase === 2) { x = 151; direction = 1 }
-    if (ballPlaying) { x = position; direction = facing }
+    if (ballPlaying) { x = ballMotion?.x ?? position; direction = facing }
     let rabbitY = resting ? home.y : (props.state.rabbitY ?? 139)
     if (ballPose?.clip === 'walk') rabbitY += 3
     const shadowY = rabbitY
@@ -270,7 +274,7 @@ onMounted(() => {
       display!.restore()
     }
     if (deployed === stressBallToy) {
-      const ballX = props.state.ballX ?? stressBall.x
+      const ballX = ballMotion?.ballX ?? sampledBallX
       if (dy === 0) {
         display!.fillStyle = 'rgba(96, 67, 50, .2)'
         display!.fillRect(ballX - 12, stressBall.y + 12, 24, 1)

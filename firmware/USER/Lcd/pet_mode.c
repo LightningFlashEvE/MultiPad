@@ -12,6 +12,7 @@
 enum {
     SLICE_ROWS = 4,
     FRAME_MS = 48,
+    BALL_PUSH_FRAME_MS = 24,
     SLEEP_AFTER_MS = 45000,
     DAYDREAM_MS = 15000,
     GAZE_OWNER_MS = 8000,
@@ -1643,6 +1644,9 @@ void pet_mode_poll(void) {
     settle_drops(now);
     if (head_pat_remaining(now)) action_since += step_ms;
     else update_action(now, step_ms > 60 ? 60 : step_ms);
-    if (frame.row == frame.bottom && (redraw_scene || now - last_frame >= FRAME_MS)) begin_frame(now);
+    const bool pushing_ball = active_toy && active_toy->id == TOY_STRESS_BALL &&
+        toy_phase == TOY_USING && now - action_since < BALL_PUSH_MS;
+    const uint32_t frame_interval = pushing_ball ? BALL_PUSH_FRAME_MS : FRAME_MS;
+    if (frame.row == frame.bottom && (redraw_scene || now - last_frame >= frame_interval)) begin_frame(now);
     if (frame.row < frame.bottom) draw_slice();
 }

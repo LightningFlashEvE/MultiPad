@@ -709,7 +709,7 @@ onMounted(async () => {
   petMotionTimer = setInterval(() => {
     if (!petLinked.value || !petState.value.active) return
     const now = Date.now()
-    if (petState.value.action !== 6 && now - lastPetMotionPoll < 240) return
+    if (petState.value.action !== 6 && petState.value.activeToy !== stressBallToy && now - lastPetMotionPoll < 240) return
     lastPetMotionPoll = now
     refreshPetDevice()
   }, 120)

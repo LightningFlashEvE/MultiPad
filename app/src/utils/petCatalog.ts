@@ -204,6 +204,11 @@ export function stressBallMotion(origin: number, facing: number, age: number) {
   return { ballX, x: ballX - facing * distance, y: 139 }
 }
 
+export function projectStressBallMotion(ballX: number, facing: number, sampleAge: number, frameAge: number) {
+  const observedTravel = stressBallMotion(0, facing, sampleAge).ballX
+  return stressBallMotion(ballX - observedTravel, facing, frameAge)
+}
+
 export function readStressBallX(p: Uint8Array, generation: number) {
   if (generation < petBallGeneration) return undefined
   const at = p.length - 7 - petWarehouseBytes

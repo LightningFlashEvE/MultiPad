@@ -43,6 +43,19 @@ test('the ball seam rolls clockwise going right and counterclockwise going left'
   assert.deepEqual(ballAt(80), atRest)
 })
 
+test('the ball and rabbit move together between device samples in both directions', () => {
+  const { stressBallMotion, projectStressBallMotion } = catalog
+  for (const [origin, facing] of [[174, 1], [213, -1]]) {
+    const sampled = stressBallMotion(origin, facing, 400)
+    const next = projectStressBallMotion(sampled.ballX, facing, 400, 460)
+    assert.deepEqual(next, stressBallMotion(origin, facing, 460))
+    assert.equal((next.ballX - next.x) * facing, 30)
+    assert((next.ballX - sampled.ballX) * facing > 0)
+    assert.deepEqual(projectStressBallMotion(sampled.ballX, facing, 400, 2250),
+      stressBallMotion(origin, facing, 2250))
+  }
+})
+
 test('rabbit pushes the ball, braces against it on the ground, then steps back', () => {
   const { world, state, tick } = preview(100)
   const energy = state.stats.energy
