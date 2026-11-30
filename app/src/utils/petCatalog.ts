@@ -176,27 +176,29 @@ export type PetToyId = typeof petRoomItems[number]['id']
 export const petToyIds = petRoomItems.map(item => item.id) as [PetToyId, ...PetToyId[]]
 export const petToyPhases = ['idle', 'approaching', 'using'] as const
 export const stressBall = {
-  x: 174, y: 127, contact: 30, embrace: 16, travel: 44,
-  push: 1500, reach: 450, hug: 1550, release: 400,
+  x: 174, y: 127, contact: 30, embrace: 6, travel: 44,
+  push: 1500, reach: 550, stepIn: 400, hug: 3250, release: 500, liftOff: 125,
 } as const
 
 export function stressBallPhase(age: number) {
-  const { push, reach, hug } = stressBall
+  const { push, reach, hug, liftOff } = stressBall
   const hold = push + reach
   const release = hold + hug
   if (age < push) return { clip: 'walk', elapsed: age, squash: 0 } as const
   if (age < hold) return { clip: 'ball_reach', elapsed: age - push, squash: age < hold - 125 ? 0 : 1 } as const
-  if (age < release) return { clip: 'ball_hug', elapsed: age - hold, squash: age < hold + 125 ? 2 : 3 } as const
-  return { clip: 'ball_release', elapsed: age - release, squash: Math.max(0, 2 - Math.floor((age - release) / 100)) } as const
+  if (age < release) return { clip: 'ball_hug', elapsed: age - hold, squash: 1 } as const
+  return { clip: 'ball_release', elapsed: age - release, squash: age < release + liftOff ? 1 : 0 } as const
 }
 
 export function stressBallMotion(origin: number, facing: number, age: number) {
-  const { push, reach, release, contact, embrace, travel } = stressBall
+  const { push, stepIn, liftOff, release, contact, embrace, travel } = stressBall
   const { clip, elapsed } = stressBallPhase(age)
   const ballX = origin + facing * Math.trunc(travel * Math.min(age, push) / push)
   const gap = contact - embrace
-  const distance = clip === 'walk' ? contact : clip === 'ball_reach' ? contact - Math.trunc(gap * elapsed / reach)
-    : clip === 'ball_hug' ? embrace : embrace + Math.trunc(gap * Math.min(elapsed, release) / release)
+  const stepBack = Math.max(0, Math.min(elapsed, release) - liftOff)
+  const distance = clip === 'walk' ? contact
+    : clip === 'ball_reach' ? contact - Math.trunc(gap * Math.min(elapsed, stepIn) / stepIn)
+    : clip === 'ball_hug' ? embrace : embrace + Math.trunc(gap * stepBack / (release - liftOff))
   return { ballX, x: ballX - facing * distance, y: 139 }
 }
 

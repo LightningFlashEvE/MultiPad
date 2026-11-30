@@ -123,8 +123,9 @@ enum { SOURCE_AUTOMATIC, SOURCE_PHYSICAL, SOURCE_MCP };
 enum { TOY_IDLE, TOY_APPROACHING, TOY_USING };
 enum { TOY_RABBIT_HUTCH = 1, NURSERY_TABLE = 3, ANY_SCENE = 255, CARROT_X = 174, CARROT_Y = 131 };
 enum { BALL_HOME_X = 174, BALL_Y = 127, BALL_HALF_WIDTH = 13, BALL_HALF_HEIGHT = 12, BALL_PUSH_TRAVEL = 44,
-       BALL_CONTACT = 30, BALL_EMBRACE = 16, BALL_PUSH_MS = 1500, BALL_REACH_MS = 450, BALL_HUG_MS = 1550,
-       BALL_RELEASE_MS = 400, BALL_HUG_AT = BALL_PUSH_MS + BALL_REACH_MS, BALL_RELEASE_AT = BALL_HUG_AT + BALL_HUG_MS };
+       BALL_CONTACT = 30, BALL_EMBRACE = 6, BALL_PUSH_MS = 1500, BALL_REACH_MS = 550, BALL_STEP_IN_MS = 400,
+       BALL_HUG_MS = 3250, BALL_RELEASE_MS = 500, BALL_LIFT_OFF_MS = 125,
+       BALL_HUG_AT = BALL_PUSH_MS + BALL_REACH_MS, BALL_RELEASE_AT = BALL_HUG_AT + BALL_HUG_MS };
 enum { OK = 0, INVALID = 3, BUSY = 4, INACTIVE = 5 };
 
 typedef struct {
@@ -813,10 +814,10 @@ static void update_ball_play(PetFloor *floor, uint32_t elapsed) {
         distance = BALL_CONTACT;
     } else {
         floor->ball_x = ball_origin + ball_direction * BALL_PUSH_TRAVEL;
-        if (elapsed < BALL_HUG_AT)
-            distance = BALL_CONTACT - (int)(gap * (elapsed - BALL_PUSH_MS) / BALL_REACH_MS);
-        else if (elapsed >= BALL_RELEASE_AT)
-            distance += (int)(gap * (elapsed - BALL_RELEASE_AT) / BALL_RELEASE_MS);
+        if (elapsed < BALL_PUSH_MS + BALL_STEP_IN_MS)
+            distance = BALL_CONTACT - (int)(gap * (elapsed - BALL_PUSH_MS) / BALL_STEP_IN_MS);
+        else if (elapsed > BALL_RELEASE_AT + BALL_LIFT_OFF_MS)
+            distance += (int)(gap * (elapsed - BALL_RELEASE_AT - BALL_LIFT_OFF_MS) / (BALL_RELEASE_MS - BALL_LIFT_OFF_MS));
     }
     x = (int)floor->ball_x - ball_direction * distance;
 }
@@ -1165,11 +1166,11 @@ static void begin_frame(uint32_t now) {
             next.ball_squash = elapsed >= BALL_HUG_AT - 125;
         } else if (elapsed < BALL_RELEASE_AT) {
             next.sprite = sprite_frame(RABBIT_BALL_HUG, elapsed - BALL_HUG_AT);
-            next.ball_squash = elapsed < BALL_HUG_AT + 125 ? 2 : 3;
+            next.ball_squash = 1;
         } else {
             const unsigned release_age = elapsed - BALL_RELEASE_AT;
             next.sprite = sprite_frame(RABBIT_BALL_RELEASE, release_age);
-            next.ball_squash = release_age < 200 ? 2 - release_age / 100 : 0;
+            next.ball_squash = release_age < BALL_LIFT_OFF_MS;
         }
     }
     uint16_t remaining = head_pat_remaining(now);

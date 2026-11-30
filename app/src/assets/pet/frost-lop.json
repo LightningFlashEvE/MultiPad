@@ -262,19 +262,20 @@
     },
     "ball_reach": {
       "first": 18,
-      "poses": [18, 89, 90, 91],
-      "ticks": [1, 2, 2, 3],
+      "poses": [18, 89, 90, 91, 92],
+      "ticks": [1, 2, 2, 2, 2],
       "loop": false
     },
     "ball_hug": {
-      "first": 91,
-      "ticks": [6, 7],
+      "first": 92,
+      "poses": [92, 94, 95, 94, 93, 96, 97, 96],
+      "ticks": [4, 3, 3, 3, 3, 3, 3, 3],
       "loop": true
     },
     "ball_release": {
-      "first": 91,
-      "poses": [91, 90, 89, 18],
-      "ticks": [1, 1, 2, 3],
+      "first": 92,
+      "poses": [92, 91, 90, 89, 18],
+      "ticks": [2, 2, 1, 2, 1],
       "loop": false
     }
   },

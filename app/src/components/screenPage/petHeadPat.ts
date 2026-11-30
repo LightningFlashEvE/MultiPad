@@ -14,7 +14,8 @@ export const rabbitBrows: readonly (readonly [number, number])[] = [
   [34, 13], [30, 5], [30, 5], [41, 11], [31, 11], // upright, blink, kick and mid-turn
   [26, 15], [24, 18], // fur grooming
   [37, 14], [37, 14], [37, 14], [35, 14], [35, 14], [35, 14], [35, 14], [37, 14], // original side profile, ear lift and licks
-  [38, 19], [40, 16], [41, 15], [41, 16], // reach and hug the ball
+  [37, 19], [40, 19], [43, 19], [45, 19], [45, 20], // original crouching head tilted during ball play
+  [46, 19], [46, 20], [44, 19], [44, 19], // forward and back while holding the ball
 ]
 
 export const patWidth = 40, patHeight = 30, patAnchorX = 20, patAnchorY = 24
