@@ -149,15 +149,16 @@ static void gestures_and_framebuffer(void) {
     advance(1160); expect_reaction(0, 0);
     assert(memcmp(lcd, before, sizeof(lcd)) == 0); /* Entire overlay cleared. */
     scan(true, 0); advance(1500); assert(pet_mode_is_active());
-    scan(true, 124); expect_pat(2, 1, 1); expect_reaction(120, 1);
+    scan(true, 4); expect_pat(2, 1, 1); expect_reaction(120, 1);
     unsigned phase = pet_mode_pat_phase();
+    assert(phase == 6);
     int held_x = pet_mode_x();
     advance(110);
     assert(pet_mode_pat_phase() == phase && pet_mode_x() == held_x);
-    scan(true, 4);
-    assert(pet_mode_pat_phase() != phase); expect_pat(3, 2, 1);
+    scan(true, 124);
+    assert(pet_mode_pat_phase() == 5); expect_pat(3, 2, 1);
     unsigned reversed = pet_mode_pat_phase();
-    advance(1250); assert(pet_mode_pat_phase() == reversed && pet_mode_x() == held_x); encoder3_callback(CLOCKWISE); /* Ordinary direction reported during an owned press. */
+    advance(1250); assert(pet_mode_pat_phase() == reversed && pet_mode_x() == held_x); encoder3_callback(ANTICLOCKWISE); /* Ordinary direction reported during an owned press. */
     expect_pat(4, 1, 1); expect_reaction(120, 1);
     scan(false, 0); expect_pat(4, 1, 1);
     assert(care->affection == 37 && macros == 0 && pet_mode_is_active());
@@ -183,7 +184,7 @@ static void concurrent_activities(void) {
     assert(pet_mode_control(2, 1) == 0);
     for (unsigned i = 0; i < 5000 && pet_mode_action() != PET_EAT; i++) advance(1);
     assert(pet_mode_action() == PET_EAT && pet_mode_fruit() == 1);
-    scan(true, 4); scan(false, 0); expect_pat(7, 2, 1);
+    scan(true, 124); scan(false, 0); expect_pat(7, 2, 1);
     assert(pet_mode_action() == PET_EAT && pet_mode_fruit() == 1);
     uint8_t affection = pet_care_get()->affection;
     advance(1200);
@@ -469,6 +470,18 @@ static void restore_display_mode_draws_without_host(void) {
     assert(!pet_care_get()->pet_mode_enabled);
 }
 
+static void held_stroke_stays_at_the_end_of_its_travel(void) {
+    assert(pet_mode_control(1, 1) == 0);
+    scan(true, 0);
+    for (unsigned i = 0; i < 9; i++) scan(true, 4);
+    assert(pet_mode_pat_phase() == 9);
+    scan(true, 124);
+    assert(pet_mode_pat_phase() == 8);
+    for (unsigned i = 0; i < 9; i++) scan(true, 124);
+    assert(pet_mode_pat_phase() == 2);
+    scan(false, 0);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
@@ -554,6 +567,7 @@ int main(void) {
     empty_snacks_report_stock_and_show_a_temporary_lcd_notice();
     separate_taps_and_continued_rubs_reward_at_their_own_rate();
     restore_display_mode_draws_without_host();
+    held_stroke_stays_at_the_end_of_its_travel();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

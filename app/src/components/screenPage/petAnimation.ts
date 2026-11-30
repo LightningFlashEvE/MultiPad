@@ -50,6 +50,7 @@ export function drawRabbitHeadPat(ctx: CanvasRenderingContext2D, x: number, y: n
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(direction, 1)
-  drawHeadPat(ctx, browX - sprite.anchorX, browY - sprite.anchorY, kind, phase)
+  // Mirror the hand with the rabbit while keeping the stroke in screen coordinates.
+  drawHeadPat(ctx, browX - sprite.anchorX, browY - sprite.anchorY, kind && direction < 0 ? 3 - kind : kind, phase)
   ctx.restore()
 }

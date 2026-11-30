@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { onMounted, onBeforeUnmount } from 'vue'
+import { moveRubIndex, rubCenter } from '../screenPage/petHeadPat'
 
 const emit = defineEmits<{ pat: [gesture: number]; switchMode: [] }>()
 let press: { id: number; started: number; angle?: number; rotation: number; turned: boolean } | undefined
-let phase = 2
+let rubIndex = rubCenter
 let heartbeat: number | undefined
 
 function angle(event: PointerEvent) {
@@ -22,12 +23,12 @@ function down(event: PointerEvent) {
 function turn(direction: 1 | 2, steps = 1) {
   if (!press) return
   if (!press.turned) {
-    phase = 2
+    rubIndex = rubCenter
     emit('pat', direction)
     heartbeat = window.setInterval(() => emit('pat', 6), 500)
   }
-  phase = (phase + (direction === 1 ? steps : -steps) % 8 + 8) % 8
-  if (press.turned || steps > 1) emit('pat', (direction === 1 ? 8 : 16) + phase)
+  rubIndex = moveRubIndex(rubIndex, direction === 1 ? steps : -steps)
+  if (press.turned || steps > 1) emit('pat', (direction === 1 ? 8 : 16) + rubIndex)
   press.turned = true
 }
 

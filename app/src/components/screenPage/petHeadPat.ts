@@ -18,6 +18,8 @@ export const rabbitBrows: readonly (readonly [number, number])[] = [
 
 export const patWidth = 40, patHeight = 30, patAnchorX = 20, patAnchorY = 24
 export const patFrames = 12, patFrameMs = 100
+export const rubCenter = 3
+export const moveRubIndex = (index: number, steps: number) => Math.max(0, Math.min(7, index + steps))
 export const patContact = [false, false, true, true, true, true, true, true, true, true, false, false]
 export const patTouchPose = rabbitBrows.map((_, id) => {
   if (id === 0 || (id >= 29 && id <= 32)) return 1 // side-on blink
@@ -25,35 +27,39 @@ export const patTouchPose = rabbitBrows.map((_, id) => {
   return id
 })
 
-export function patPhase(ageMs: number, remainingMs: number) {
+const timedRubPhases = [5, 6, 7, 8, 7, 6, 5, 4]
+
+export function patPhase(ageMs: number, remainingMs: number, rubbing = false) {
   if (remainingMs <= 200) return remainingMs <= 100 ? 11 : 10
   const tick = Math.max(0, Math.floor(ageMs / patFrameMs))
-  return tick < 2 ? tick : 2 + (tick - 2) % 8
+  if (tick < 2) return tick
+  const step = (tick - 2) % timedRubPhases.length
+  return rubbing ? timedRubPhases[step] : 2 + step
 }
 
-// A side view of the owner's hand. The last rows are the fingertips resting on the fur.
+// Side view with overlapping fingertips and a short thumb below the palm.
 const hand = [
   '              oooo  ',
   '             ocCCco ',
   '            ocCcccco',
   '           osoccccto',
-  '       oooohhsoocco ',
-  '     oolhhhhhlsooo  ',
-  '   oolhhllhhhhhso   ',
-  '  ohhhlsslhhhhlso   ',
-  ' ollhhsooohhhllo    ',
-  ' ohhlso  ollsoho    ',
-  ' ohso   oshsohso    ',
-  '  oo    ohso olo    ',
-  '        oso  oo     ',
-  '         o          '
+  '        ooohhsoocco ',
+  '      oolhhhhhlsoo  ',
+  '    oolhhhhhhhhlso  ',
+  '   olhhlhhhlhhhso   ',
+  '  olhhllllhhhlso    ',
+  ' olhhllsllhhso      ',
+  ' ohhhlssolhso       ',
+  ' ohhllso olso       ',
+  '  ollso   oo        ',
+  '   ooo              '
 ]
 const colors: Record<string, string> = {
   o: '#79626a', t: '#466466', c: '#87aca4', C: '#aec8b9',
   s: '#d79b82', l: '#f0bc9e', h: '#ffdab7'
 }
 const tapX = [4, 2, 1, 0, -2, -3, -3, -2, -1, 0, 2, 4]
-const rubX = [0, 0, -3, -2, 0, 2, 3, 2, 0, -2, 0, 0]
+const rubX = [0, 0, -6, -4, -2, 0, 2, 4, 6, 8, 0, 0]
 const liftY = [-5, -2, 0, 1, 1, 1, 0, 0, 1, 1, -2, -5]
 
 export function drawHeadPat(ctx: Pick<CanvasRenderingContext2D, 'fillStyle' | 'fillRect'>,
