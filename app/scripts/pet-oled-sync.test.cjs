@@ -52,7 +52,7 @@ test('a pet value change retries a busy OLED and sends the latest frames without
 
   const config = () => ({ content: { mode: 'pet', rows: [{ value }] } })
   const screens = exports.createLiveScreens(() => [undefined, config(), config()], () => paused,
-    () => true, () => {}, async () => { colorWrites++ }, () => true)
+    () => {}, async () => { colorWrites++ }, () => true)
 
   screens.refreshPet()
   value = 43

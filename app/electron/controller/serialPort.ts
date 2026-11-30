@@ -67,7 +67,9 @@ export default class SerialConnect {
         // A bootloader connection belongs to the updater, even during recovery.
         return false
       }
-      const candidates = knownKeyboards.length ? knownKeyboards : ports
+      // Opening an idle Bluetooth COM port can block a Windows discovery pass.
+      const candidates = knownKeyboards.length ? knownKeyboards : ports.filter(port =>
+        !/^BTH/i.test(port.pnpId ?? '') && !/bluetooth/i.test(port.path))
       // Try USB devices before virtual serial ports.
       candidates.sort((a, b) => Number(Boolean(b.vendorId)) - Number(Boolean(a.vendorId)))
       for (const candidate of candidates) {
