@@ -255,6 +255,30 @@ static void pendant_lamp_persists(void) {
     assert(!pet_care_get()->pendant_lamp);
 }
 
+static void display_mode_survives_reboot(void) {
+    new_flash();
+    assert(!pet_care_get()->pet_mode_enabled);
+    pet_care_set_mode(false);
+    assert(programs == 0);
+    pet_care_set_mode(true);
+    pet_care_set_mode(true);
+    assert(programs == 1);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->pet_mode_enabled);
+    assert(programs == 1);
+
+    program_bytes = 48; /* Power is lost after the mode byte, before its checksum. */
+    pet_care_set_mode(false);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->pet_mode_enabled);
+
+    program_bytes = RECORD;
+    pet_care_set_mode(false);
+    pet_care_init(W25Q128);
+    assert(!pet_care_get()->pet_mode_enabled);
+    stats(65, 75, 70, 35);
+}
+
 static void legacy_furniture_and_warehouse_survive_reboot(void) {
     new_flash();
     uint8_t *old = flash + 32;
@@ -271,6 +295,7 @@ static void legacy_furniture_and_warehouse_survive_reboot(void) {
     pet_care_init(W25Q128);
     stats(25, 60, 52, 48);
     const PetCare *care = pet_care_get();
+    assert(!care->pet_mode_enabled);
     assert(care->hutch_x == 241 && care->pendant_lamp && care->coins == 100 && care->stock[0] == 8);
     assert(pet_care_move_furniture(PET_TABLE, 175, 126) && pet_care_move_furniture(PET_LAMP, 259, 12));
     assert(!pet_care_move_furniture(PET_LAMP, 500, 0));
@@ -290,6 +315,7 @@ int main(void) {
     sleep_restores_energy_even_while_unattended();
     legacy_furniture_and_warehouse_survive_reboot();
     pendant_lamp_persists();
+    display_mode_survives_reboot();
     unattended_care_declines_slowly();
     exercise_charges_both_stats();
     actual_changes_survive_unplug();

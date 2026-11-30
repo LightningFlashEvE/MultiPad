@@ -50,6 +50,7 @@ enum { PET_STATUS_OUT_OF_STOCK = 6 };
 
 enum { PET_EVENT_CAPACITY = 64, PET_EVENTS_PER_REPLY = 16, PET_API_CAPABILITY = 0x50 };
 
+void pet_mode_restore(void);
 bool pet_mode_is_active(void);
 bool pet_mode_encoder_button(bool down);
 bool pet_mode_encoder_rotated(bool clockwise, bool pressed_detent);

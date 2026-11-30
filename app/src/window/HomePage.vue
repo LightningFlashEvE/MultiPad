@@ -225,6 +225,10 @@ function refreshPetDevice() {
   petTask = (async () => {
     const status = await win.myApi.petAction(0)
     if (status.state === 'busy') return
+    if (status.state === 'disconnected') {
+      markHardwareDisconnected()
+      return
+    }
     if (status.state !== 'ready' || status.status !== 0 || !hasPetPayload(status.payload)) {
       petLinked.value = false
       petSession = undefined
@@ -677,14 +681,13 @@ onMounted(async () => {
   } catch { /* A missing queue starts empty. */ }
   workSyncReady = true
   // 连接硬件
-  conState.value = await testConnection()
-  scheduleWorkSync()
-  refreshDeviceScreens()
+  pollHardwareConnection()
   screenPoll = setInterval(refreshDeviceScreens, 1800)
   buttonPoll = setInterval(refreshDeviceButtons, 45)
-  liveScreens.tick()
   liveTimer = setInterval(() => {
+    pollHardwareConnection()
     if (hasPerformanceScreens()) void samplePerformance()
+    if (!conState.value) return
     if (workSyncTimer === undefined && pendingWorkLayers.value.length) void syncWorkConfig()
     else liveScreens.tick()
   }, 1500)
@@ -700,6 +703,7 @@ onMounted(async () => {
     refreshPetDevice()
   }, 120)
   window.addEventListener('focus', refreshPetDevice)
+  window.addEventListener('focus', pollHardwareConnection)
   // 主页面监听
   win.myApi.storeChangeListen((objData) => {
     // console.info('homePage listening', objData)
@@ -768,6 +772,7 @@ onUnmounted(() => {
   stopPetSettingsCommand?.()
   stopPetSettingsClose?.()
   window.removeEventListener('focus', refreshPetDevice)
+  window.removeEventListener('focus', pollHardwareConnection)
   clearInterval(liveTimer)
   liveScreens.cancelPetRefresh()
   clearTimeout(workSyncTimer)
@@ -826,6 +831,30 @@ const createWindow = (route: string, windowOptions = {}) => {
 
 // 连接状态
 const conState = ref<boolean>(false)
+let connectionTask: Promise<void> | undefined
+
+function markHardwareDisconnected() {
+  conState.value = false
+  requestedMode = undefined
+  petLinked.value = false
+  petSession = undefined
+  deviceScreens.value = undefined
+  clearButtonHighlights()
+}
+
+function pollHardwareConnection() {
+  if (conState.value || connectionTask || progressShow.value || firmwareUpdating.value) return
+  connectionTask = (async () => {
+    if (!await win.myApi.connectHardware() || conState.value || firmwareUpdating.value) return
+    conState.value = true
+    buttonSyncUnsupported = false
+    liveScreens.forgetDevice()
+    refreshPetDevice()
+    nextWorkAttempt = 0
+    scheduleWorkSync()
+  })().catch(error => console.error(error)).finally(() => { connectionTask = undefined })
+}
+
 // 手动重新连接
 const titleClick = async () => {
   buttonSyncUnsupported = false
@@ -857,8 +886,6 @@ watch(
 const progressShow = ref<boolean>(false)
 const firmwareUpdating = ref(false)
 const hasPerformanceScreens = () => configStore.menuConfig.some(menu => menu.screenConfig[0]?.content?.mode === 'performance')
-const hasDynamicScreens = () => appMode.value === 'pet' || configStore.menuConfig.some(menu => menu.screenConfig.some((screen: ScreenFrame) =>
-  screen?.content && screen.content.mode !== 'text'))
 let previewRequest = 0
 async function refreshPerformancePreview(menu: number) {
   const request = ++previewRequest
@@ -886,15 +913,8 @@ async function updatePerformanceColor(deviceMenu: number) {
 const liveScreens = createLiveScreens(menu => appMode.value === 'work' || !petState.value.active
   ? configStore.menuConfig[menu]?.screenConfig
   : [{ baseData: '', buffData: [] }, ...[0, 1].map(index => ({ baseData: '', buffData: [], content: petContent(index) }))],
-  () => progressShow.value || firmwareUpdating.value || Boolean(petTask), hasDynamicScreens,
-  connected => {
-    conState.value = connected
-    if (!connected) {
-      requestedMode = undefined
-      petLinked.value = false
-      petSession = undefined
-    }
-  },
+  () => progressShow.value || firmwareUpdating.value || Boolean(petTask),
+  markHardwareDisconnected,
   updatePerformanceColor, () => appMode.value === 'pet' && petState.value.active)
 const updateFirmware = async () => {
   if (firmwareUpdating.value || progressShow.value) return
@@ -1081,7 +1101,7 @@ async function readDeviceScreens() {
       }
     } else if (result.state !== 'unchanged') {
       deviceScreens.value = undefined
-      if (result.state === 'disconnected') conState.value = false
+      if (result.state === 'disconnected') markHardwareDisconnected()
     }
   } catch (error) {
     console.error(error)
@@ -1123,10 +1143,7 @@ async function readDeviceButtons() {
   if (result.state !== 'ready') {
     clearButtonHighlights()
     buttonSyncUnsupported = result.state === 'unsupported'
-    if (result.state === 'disconnected') {
-      conState.value = false
-      deviceScreens.value = undefined
-    }
+    if (result.state === 'disconnected') markHardwareDisconnected()
     return
   }
 

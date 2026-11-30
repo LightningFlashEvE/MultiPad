@@ -12,8 +12,7 @@ interface CachedFrame {
 export function createLiveScreens(
   getScreens: (menu: number) => ScreenFrame[],
   paused: () => boolean,
-  hasDynamicScreens: () => boolean,
-  setConnected: (connected: boolean) => void,
+  onDisconnect: () => void,
   updateColor: (deviceMenu: number) => Promise<void>,
   allowUnconfiguredMenu: () => boolean
 ) {
@@ -22,22 +21,14 @@ export function createLiveScreens(
   const displayed = new Map<number, string>()
   let lastGeneration: number | undefined
   let running: Promise<void> | undefined
-  let nextReconnect = 0
   let petRefreshQueued = false
   let sendingPetRefresh = false
   let petRefreshDeadline = 0
   let petRetry: ReturnType<typeof setTimeout> | undefined
 
   const update = async () => {
-    let device = await win.myApi.liveOled()
-    if (device.state === 'disconnected') {
-      setConnected(false)
-      if (hasDynamicScreens() && Date.now() >= nextReconnect) {
-        nextReconnect = Date.now() + 10_000
-        if (await win.myApi.connectHardware()) device = await win.myApi.liveOled()
-      }
-    }
-    if (device.state === 'ready' || device.state === 'unsupported') setConnected(true)
+    const device = await win.myApi.liveOled()
+    if (device.state === 'disconnected') onDisconnect()
     if (device.state === 'busy') return true
     if (device.state !== 'ready') {
       lastGeneration = undefined
