@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { drawCarrotToy, drawGarden, drawPetEffects, drawNursery, drawNurseryHutch, drawNurseryTable, drawNurseryLight, drawPendantLamp, drawSceneClock, tintNursery, type PetAction } from './petScene'
+import { drawCarrotToy, drawStressBall, drawGarden, drawPetEffects, drawNursery, drawNurseryHutch, drawNurseryTable, drawNurseryLight, drawPendantLamp, drawSceneClock, tintNursery, type PetAction } from './petScene'
 import { bitePosition, drawRabbit, drawRabbitHeadPat, rabbitAtlasUrl } from './petAnimation'
 import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
 import type { HutchPosition, PetState } from './petDisplay'
 import { binkyMotion, createPetActionClock, petActions, petFurniture, petLampIsLit, petRunDurationMs, petRunPosition, petSceneLabels, petScenes, petWarehouseGeneration,
-  type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
+  stressBall, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
 
 const props = defineProps<{ state: PetState; connected: boolean; editableDecoration?: boolean; decorationBusy?: boolean;
   decorationGeneration?: number; selectedFurniture?: PetFurnitureId }>()
@@ -187,7 +187,11 @@ onMounted(() => {
     const resting = inHutch && toyPhase === 2
     const stateAction = petActions[action] ?? 'idle'
     const touched = now < patUntil && props.state.headPatPhase !== undefined
-    const clip: PetAction = touched && stateAction !== 'sleep' ? 'idle' : stateAction === 'fetch' ? 'walk' :
+    const ballPlaying = activeToy === stressBallToy && toyPhase === 2
+    const ballAge = props.state.actionAgeMs ?? 0
+    const ballRiding = ballAge >= stressBall.push + stressBall.mount && ballAge < stressBall.push + stressBall.mount + stressBall.ride
+    const clip: PetAction = touched && stateAction !== 'sleep' ? 'idle' : ballPlaying
+      ? ballRiding ? 'sleep' : ballAge < stressBall.push ? 'walk' : 'react' : stateAction === 'fetch' ? 'walk' :
       stateAction === 'fall' || stateAction === 'jump' ? 'react' : stateAction
     const running = clip === 'run'
     const roaming = clip === 'walk' || clip === 'flee'
@@ -199,7 +203,7 @@ onMounted(() => {
     const target = running ? (props.connected
       ? petRunPosition(position, facing, Math.min(now - sampleAt, 180, petRunDurationMs - (wireAge ?? 0)))
       : position)
-      : props.connected || followingFood || activeToy === 3 || (props.state.rabbitY ?? 139) < 139 ? position
+      : props.connected || followingFood || activeToy === 3 || activeToy === stressBallToy || (props.state.rabbitY ?? 139) !== 139 ? position
         : inHutch ? home.x : playingCarrot ? 151 : roaming ? 160 + Math.sin(now / 1750) * 94 : x
     if ((props.connected || running) && props.state.facing) direction = props.state.facing
     else if (!touched && Math.abs(target - x) > 1) direction = target > x ? 1 : -1
@@ -216,7 +220,9 @@ onMounted(() => {
     if (activeToy === 3 && toyPhase === 2) { x = position; direction = -1 }
     if (resting) { x = home.x; direction = -1 }
     if (playingCarrot && toyPhase === 2) { x = 151; direction = 1 }
+    if (ballPlaying) { x = position; direction = facing }
     let rabbitY = resting ? home.y : (props.state.rabbitY ?? 139)
+    if (ballPlaying && ballAge < stressBall.push) rabbitY += 3
     const shadowY = rabbitY
     if (stateAction === 'binky' && wireAge !== undefined) {
       const observed = binkyMotion(wireAge), animated = binkyMotion(elapsed)
@@ -263,6 +269,7 @@ onMounted(() => {
       drawCarrotToy(display!, playingCarrot && toyPhase === 2, elapsed)
       display!.restore()
     }
+    if (deployed === stressBallToy) drawStressBall(display!, props.state.ballX ?? stressBall.x, stressBall.y + dy)
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
       ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined
     const drawFood = (id: number, cx: number, cy: number) =>

@@ -27,6 +27,7 @@ export interface PetState {
   actionAgeMs?: number
   facing?: number
   headPatPhase?: number
+  ballX?: number
   headPatKind?: number
   fruit: number
   hour: number

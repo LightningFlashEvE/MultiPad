@@ -6,7 +6,8 @@
 
 enum { PET_GARDEN, PET_NURSERY, PET_SCENE_COUNT };
 
-enum { PET_KEY_COUNT = 8, ITEM_HUTCH = 9, ITEM_CARROT = 10 };
+enum { PET_KEY_COUNT = 8, ITEM_HUTCH = 9, ITEM_CARROT = 10, ITEM_STRESS_BALL = 11 };
+enum { TOY_CARROT = 2, TOY_STRESS_BALL = 4 };
 enum { PET_CARE_GRACE_MS = 300000, PET_UNATTENDED_DECAY_MS = 120000 };
 enum { PET_SLEEP_RECOVERY_MS = 30000 };
 /* The 81 x 74 sprite starts at (anchor_x - 41, anchor_y - 69). */

@@ -44,6 +44,8 @@ export const petCareGuide = {
     carrot_toy: '第 3 代起两个场景各有一个玩具位。pet_place_toy 幂等放置，落地后兔子有空就去玩，玩完留在原处。' +
       'pet_interact_with_toy 可再玩一次，pet_use_toy 会切换放下或收回。走到玩具旁后玩约 2.4 秒，' +
       '自然结束时饱食度 −1、精神值 −2、心情 +6，主人安排的玩耍另加 1 点好感。玩具期间的 eat 动作没有吃下水果。',
+    stress_ball: '第 14 代起可把兔兔解压球投进任一场景的玩具位。兔子推球、爬上球趴着滚一段，再滑下来。' +
+      '用 pet_interact_with_toy 选择 stress_ball 可再玩一次。玩完球会留在停下的位置。',
     rabbit_hutch: '第 4 代起是宝宝房的常驻装饰，可与胡萝卜共存。pet_interact_with_decoration 从任一场景前往兔窝，' +
       '到达后小憩约 4.5 秒，自然结束时精神值 +12。长睡使用 pet_play_action(sleep)，' +
       '按睡眠时间恢复精神值。pet_move_decoration 在养宠模式中设置窝的底边中心，键盘保存位置。',

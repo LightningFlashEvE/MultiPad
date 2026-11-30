@@ -21,7 +21,7 @@ import PetHeadKnob from '../components/homePage/PetHeadKnob.vue'
 import { createPetItemPreview, previewCare } from '../components/screenPage/petItemPreview'
 import PerformanceDisplay from '../components/screenPage/PerformanceDisplay.vue'
 import { petParameters, petParameterContent, petStats, type HutchPosition, type PetParameter, type PetState } from '../components/screenPage/petDisplay'
-import { invertPetEnergy, petScenes, petItems, petStateGeneration,
+import { invertPetEnergy, petScenes, petItems, petStateGeneration, readStressBallX,
   petLampCommand, petToggleLampCommand, petLampIsLit, petLampState, isHutchPosition, defaultHutchPosition } from '../utils/petCatalog'
 import { furniturePositionValid, newPetWarehouse, petBuySnackCommand, petFruitIds, petFruitLabels, petFruitStockMessage, petOutOfStockStatus, petFurniture, petMaxCoins, petMaxStock,
   petSnackPack, petSnackPrice, petStarterItems, petWarehouseBytes, readPetWarehouse, type PetFurnitureId, type PetPosition } from '../utils/petCatalog'
@@ -148,6 +148,7 @@ function applyPetReply(reply: { session?: string; payload: Uint8Array }) {
     stats: p.length >= 19 ? { satiety: p[12], energy: invertPetEnergy(p[13]), mood: p[14], affection: p[15] } : undefined,
     scene: p.length >= 19 ? p[16] : 0,
     activeToy: p[17] ?? 0, toyPhase: p[18] ?? 0,
+    ballX: readStressBallX(p, generation.value),
     pendantLamp: lamp.installed, pendantLampLit: lamp.lit, pendantLampManual: lamp.manual,
     tablePosition: savedInventory?.table, lampPosition: savedInventory?.lamp, warehouse: savedInventory?.warehouse,
     hutchPosition: generation.value >= 4 ? { x: p[decorationOffset] | p[decorationOffset + 1] << 8, y: p[decorationOffset + 2] } : undefined,
@@ -545,6 +546,10 @@ async function buySnack(id: number) {
 }
 
 function triggerItem(item: typeof petItems[number]) {
+  if (petLinked.value && generation.value < item.minGeneration) {
+    interactionNotice.value = '请升级键盘固件以使用' + item.label + '。'
+    return Promise.resolve(false)
+  }
   if (item.kind === 'fruit') return interactWithPet(2, item.wireId)
   if (item.kind === 'decoration' && (!petLinked.value || generation.value >= 4)) return interactWithPet(15, 0)
   return interactWithPet(7, item.wireId)

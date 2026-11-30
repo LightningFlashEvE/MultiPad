@@ -1,6 +1,15 @@
 export type PetAction = 'idle' | 'walk' | 'sleep' | 'eat' | 'react' | 'run' | 'flee' | 'blink' |
   'daydream' | 'trip_angry' | 'gaze_owner' | 'stand_watch' | 'inspect_table' | 'binky' | 'groom_fur' | 'groom_ear'
 
+export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, rotation = Math.floor(x / 4) % 7 - 3) {
+  for (let dy = -10; dy <= 10; dy++) for (let dx = -10; dx <= 10; dx++) {
+    const distance = dx * dx + dy * dy
+    if (distance > 100) continue
+    const highlight = (dx + 3) ** 2 + (dy + 4) ** 2 <= 7 || dx === rotation - Math.trunc(dy / 2)
+    rect(ctx, distance >= 84 ? '#3c6070' : highlight ? '#b4e7ce' : dy >= 5 ? '#498e8c' : '#77c9b8', x + dx, y + dy, 1, 1)
+  }
+}
+
 function rect(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = color
   ctx.fillRect(x, y, w, h)

@@ -21,6 +21,7 @@ const stat = z.number().int().min(0).max(100)
 const stateSchema = z.object({
   session: z.string(), active: z.boolean(), action: z.string().nullable(), generation: z.number(),
   timedRemainingSeconds: z.number().nullable(), foodPending: z.boolean().optional(),
+  activeToy: z.string().nullable().optional(), activeDecoration: z.string().nullable().optional(),
   stats: z.object({ satiety: stat, energy: stat, mood: stat, affection: stat }).nullable(),
   scene: z.enum(petScenes).nullable(), bedtime: z.boolean().nullable(),
   headPet: z.object({ remainingMs: z.number().int().min(0).max(1200) }).nullable(),
@@ -67,11 +68,12 @@ let observedSession: string | null | undefined
 type OwnerInteraction =
   | { type: 'head_petted'; gesture?: typeof petHeadGestures[number] }
   | { type: 'fruit_queued'; fruit: typeof fruits[number] }
-  | { type: 'toy_placed'; toy: 'carrot_toy' }
+  | { type: 'toy_placed' | 'toy_played'; toy: typeof petToys[number]['id'] }
 interface Reaction { events: OwnerInteraction[]; session: string }
 interface PlannedStep { action: RabbitAction; at: number; session: string; durationSeconds?: number; untilEnergy?: number }
 let reaction: Reaction | undefined
 let activeReaction: Reaction | undefined
+let followUp: Reaction | undefined
 let idleSteps: PlannedStep[] = []
 let planEndAt = 0
 let nextIdleAt: number | undefined
@@ -155,6 +157,7 @@ export function savePetAi(input: unknown) {
   activitySession = undefined
   activeReaction = undefined
   reaction = undefined
+  followUp = undefined
   clearIdlePlan()
   watchOwnerEvents(enabled ? observedSession : null)
   setStatus({ phase: 'idle', message: enabled ? '等待下一次 AI 决策' : 'AI 控制已暂停' })
@@ -360,7 +363,7 @@ function localDecision(pet: z.infer<typeof stateSchema>, reaction: OwnerInteract
   }
   let candidates: RabbitAction[]
   if (reaction) {
-    candidates = reaction.type === 'toy_placed' ? ['stand_watch', 'walk', 'blink', 'gaze_owner']
+    candidates = reaction.type === 'toy_placed' || reaction.type === 'toy_played' ? ['stand_watch', 'walk', 'blink', 'gaze_owner']
       : reaction.type === 'head_petted' ? (reaction.gesture ? gestureResponses[reaction.gesture] : ['gaze_owner', 'blink', 'groom_ear', 'groom_fur'])
       : ['blink', 'gaze_owner', 'stand_watch']
   } else {
@@ -386,8 +389,11 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
   if (kind === 'auto' && !saved.enabled) return getPetAi()
   const trigger = kind === 'auto' && !scheduled ? reaction : undefined
   const planning = kind === 'auto' && !trigger && !scheduled
+  const afterInteraction = planning ? followUp : undefined
+  const interaction = trigger ?? afterInteraction
   const roundStart = Date.now()
   if (planning) {
+    followUp = undefined
     clearIdlePlan()
     nextIdleAt = roundStart + intervalMs
   }
@@ -415,7 +421,7 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
         releaseSkippedSlot(scheduled.at, scheduled.durationSeconds)
         return
       }
-      if (trigger && trigger.session !== pet?.session) return
+      if (interaction && interaction.session !== pet?.session) return
 
       const recent = history && history.session === pet?.session ? history.actions : []
       const last = recent.at(-1)
@@ -429,7 +435,7 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
         const alternatives = automatic.filter(candidate => candidate !== last)
         const repeated = last !== undefined && recent.at(-2) === last
         const actions = kind === 'auto' ? ((trigger || repeated) && alternatives.length ? alternatives : automatic) : ['blink'] as const
-        if (kind === 'auto' && pet && !actions.length) {
+        if (kind === 'auto' && pet && !actions.length && !afterInteraction) {
           const message = pet.action === 'eat' ? '正在进食，保持当前活动'
             : pet.action === 'sleep' ? '正在睡觉，保持当前活动'
             : pet.foodPending ? '食物已在场，等待兔子进食' : '兔子继续当前活动'
@@ -439,12 +445,14 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
         if (kind === 'blink' && !automatic.includes('blink')) throw Error('请等兔子空闲时再测试眨眼')
         const coolingDown = Date.now() < providerRetryAt
         if (!coolingDown) setStatus({ phase: 'thinking', message: kind === 'connection' ? '正在测试模型工具调用'
-          : trigger ? 'AI 正在回应' + interactionLabel(trigger.events.at(-1)!) : 'AI 正在编排接下来的动作' })
+          : trigger ? 'AI 正在回应' + interactionLabel(trigger.events.at(-1)!)
+            : afterInteraction ? 'AI 正在按刚才的互动重新编排动作' : 'AI 正在编排接下来的动作' })
         const request = kind === 'auto' && pet
           ? { personality: saved.personality || defaultRabbitPersonality,
               observation: { stats: pet.stats, action: pet.action, scene: pet.scene, bedtime: pet.bedtime,
-                ownerInteractions: trigger?.events ?? [], recentActions: recent.slice(-6), previousAction: last, generation: pet.generation,
-                timedRemainingSeconds: pet.timedRemainingSeconds, foodPending: pet.foodPending } }
+                ownerInteractions: interaction?.events ?? [], recentActions: recent.slice(-6), previousAction: last, generation: pet.generation,
+                timedRemainingSeconds: pet.timedRemainingSeconds, foodPending: pet.foodPending,
+                activeToy: pet.activeToy, activeDecoration: pet.activeDecoration } }
           : '调用 pet_perform_sequence，只安排一步 blink，waitMs 为 0。'
         const timeoutMs = kind === 'connection' ? 15_000 : trigger ? reactionTimeoutMs : idleTimeoutMs
         let result: Awaited<ReturnType<typeof decide>> | undefined
@@ -465,7 +473,9 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
           pet = await readState(client)
           if (!stillEnabled() || pet.session !== session || !pet.active) return
         }
-        const first = fallbackReason && pet ? localDecision(pet, trigger?.events.at(-1), recent) : result?.steps?.[0]
+        const first = fallbackReason && pet
+          ? localDecision(afterInteraction ? { ...pet, automaticBehaviors: pet.planningBehaviors } : pet, trigger?.events.at(-1), recent)
+          : result?.steps?.[0]
         action = first?.behavior === 'rest' ? undefined : first?.behavior
         durationSeconds = first?.durationSeconds
         untilEnergy = first?.untilEnergy
@@ -476,18 +486,23 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
           setStatus({ phase: 'idle', message: '模型连接正常，已验证工具调用' })
           return
         }
-        if (pet && planning && result?.steps) {
+        const steps = result?.steps ?? (afterInteraction && first ? [first] : undefined)
+        if (pet && planning && steps) {
           const session = pet.session
-          const playbackStart = Date.now()
+          const playbackStart = Date.now() + (afterInteraction ? 1200 : 0)
           playBy = playbackStart + slotMs
           let at = playbackStart
-          idleSteps = result.steps.flatMap((step, index) => {
+          idleSteps = steps.flatMap((step, index) => {
             const start = at
             at += Math.max(slotMs, (step.durationSeconds ?? 0) * 1000)
-            return index > 0 && step.behavior !== 'rest'
+            return (index > 0 || afterInteraction) && step.behavior !== 'rest'
               ? [{ action: step.behavior, at: start, session, durationSeconds: step.durationSeconds, untilEnergy: step.untilEnergy }] : []
           })
           planEndAt = at
+          if (afterInteraction) {
+            setStatus({ phase: 'idle', message: fallbackReason ? '已按当前状态安排后续活动' : '已根据互动重新编排后续动作', lastDecision: status.lastDecision })
+            return
+          }
         }
         if (!action) {
           setStatus({ phase: 'idle', message: fallbackReason ? fallbackReason + ' · 兔子继续当前活动'
@@ -511,18 +526,18 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
       }
       if (playBy) {
         const session = pet.session
-        const eating = (state: NonNullable<typeof pet>) => state.action === 'eat' ||
-          (state.foodPending && !state.bedtime && (state.stats?.satiety ?? 100) < 90)
-        while (!eligible(pet).length && !eating(pet) && pet.action !== action && Date.now() + 400 < playBy) {
+        const occupied = (state: NonNullable<typeof pet>) => state.action === 'eat' || Boolean(state.activeToy || state.activeDecoration ||
+          state.foodPending && !state.bedtime && (state.stats?.satiety ?? 100) < 90)
+        while (!eligible(pet).length && !occupied(pet) && pet.action !== action && Date.now() + 400 < playBy) {
           await waitFor(400, undefined, { signal: controller.signal })
           pet = await readState(client)
           if (!stillEnabled() || pet.session !== session || !pet.active) return
         }
-        if (scheduled && !eligible(pet).length && eating(pet)) {
+        if (scheduled && !eligible(pet).length && occupied(pet)) {
           // Keep this next step. Its eligibility is checked again using a fresh snapshot.
           idleSteps.unshift(scheduled)
           shiftIdlePlan(Date.now() + 2000 - scheduled.at)
-          setStatus({ phase: 'idle', message: '等待进食结束，再继续已排动作' })
+          setStatus({ phase: 'idle', message: pet.activeToy || pet.activeDecoration ? '等待玩耍或休息结束，再继续已排动作' : '等待进食结束，再继续已排动作' })
           return
         }
       }
@@ -590,7 +605,7 @@ function schedule(initialDelay?: number) {
       releaseSkippedSlot(missed.at, missed.durationSeconds)
     }
     const step = idleSteps[0]
-    nextDecisionAt = reaction ? now : Math.max(nextIdleAt, planEndAt)
+    nextDecisionAt = reaction ? now : followUp ? now + 200 : Math.max(nextIdleAt, planEndAt)
     const playStep = !reaction && step && step.at < nextDecisionAt
     const due = playStep ? step.at : nextDecisionAt
     timer = setTimeout(() => {
@@ -604,14 +619,12 @@ function schedule(initialDelay?: number) {
 function interactionLabel(event: OwnerInteraction) {
   if (event.type === 'head_petted') return event.gesture === 'tap' ? '轻点兔头' : event.gesture === 'cw' ? '顺时针揉头' : event.gesture === 'ccw' ? '逆时针揉头' : '摸头'
   if (event.type === 'fruit_queued') return '投喂' + fruitLabel[event.fruit]
-  return '放下胡萝卜玩具'
+  return (event.type === 'toy_played' ? '再次玩' : '放下') + (petToys.find(toy => toy.id === event.toy)?.label ?? '玩具')
 }
 
 function queueInteractions(session: string, incoming: OwnerInteraction[]) {
   if (!incoming.length || session !== observedSession || !store().get('settings')?.enabled) return
   const now = Date.now()
-  nextIdleAt = now + intervalMs
-  clearIdlePlan()
   const pending = reaction ?? (deliveringAction ? undefined : activeReaction)
   const events = pending?.session === session ? [...pending.events] : []
   let previous = events.at(-1) ?? (activeReaction?.session === session ? activeReaction.events.at(-1) : undefined)
@@ -623,8 +636,11 @@ function queueInteractions(session: string, incoming: OwnerInteraction[]) {
     previous = event
   }
   if (events.length === initialCount) return
+  nextIdleAt = now + intervalMs
+  clearIdlePlan()
   const last = incoming[incoming.length - 1]
   reaction = { session, events: events.slice(-4) }
+  followUp = reaction
   if (autoRunning && !deliveringAction) {
     revision++
     requestAbort?.abort()
@@ -642,6 +658,8 @@ export function observePetOwnerCommand(session: string, command: number, value: 
   if (toy && payload[29 + payload[16]] === toy.wireId) {
     queueInteractions(session, [{ type: 'toy_placed', toy: toy.id }])
   }
+  const played = command === 11 && petToys.find(t => t.wireId === value)
+  if (played) queueInteractions(session, [{ type: 'toy_played', toy: played.id }])
 }
 
 function watchOwnerEvents(session: string | null | undefined) {
@@ -666,7 +684,10 @@ function watchOwnerEvents(session: string | null | undefined) {
             if (e.type === 'head_petted' && (e.source === 'physical' || e.source === 'mcp')) inputs.push({ type: 'head_petted', gesture: 'gesture' in e ? e.gesture : undefined })
             if (e.source !== 'physical') continue
             if (e.type === 'fruit_queued' && 'fruit' in e && e.fruit) inputs.push({ type: 'fruit_queued', fruit: e.fruit })
-            if (e.type === 'toy_placed' && 'toy' in e && e.toy === 'carrot_toy') inputs.push({ type: 'toy_placed', toy: e.toy })
+            if (e.type === 'toy_placed' && 'toy' in e) {
+              const toy = petToys.find(item => item.id === e.toy)
+              if (toy) inputs.push({ type: 'toy_placed', toy: toy.id })
+            }
           }
           if (inputs.length) {
             queueInteractions(session, inputs)
@@ -701,6 +722,7 @@ export function observePetAiSession(session: string | null) {
   if (history?.session !== session) history = undefined
   activeReaction = undefined
   reaction = undefined
+  followUp = undefined
   clearIdlePlan()
   nextIdleAt = session ? Date.now() + 200 : undefined
   const enabled = store().get('settings')?.enabled
@@ -725,6 +747,7 @@ export function stopPetAi() {
   history = undefined
   activeReaction = undefined
   reaction = undefined
+  followUp = undefined
   clearIdlePlan()
   nextIdleAt = undefined
   watchOwnerEvents(null)

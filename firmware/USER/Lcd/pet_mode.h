@@ -78,6 +78,7 @@ uint8_t pet_mode_head_pat_ticks(uint8_t *kind);
 uint8_t pet_mode_season(void);
 uint8_t pet_mode_queue_depth(void);
 uint8_t pet_mode_active_toy(void);
+uint16_t pet_mode_ball_x(void);
 uint8_t pet_mode_toy_phase(void);
 enum { PET_FLOOR_CAPACITY = 8 };
 typedef struct {

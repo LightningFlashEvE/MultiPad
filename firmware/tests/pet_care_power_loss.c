@@ -279,6 +279,18 @@ static void display_mode_survives_reboot(void) {
     stats(65, 75, 70, 35);
 }
 
+static void ball_placement_and_binding_survive_reboot(void) {
+    new_flash();
+    pet_care_bind(2, ITEM_STRESS_BALL);
+    pet_care_set_toy(PET_NURSERY, TOY_STRESS_BALL);
+    assert(flash[last_program - FIRST * SECTOR + 23] == 0);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->bindings[2] == ITEM_STRESS_BALL);
+    assert(pet_care_get()->placed[PET_NURSERY] == TOY_STRESS_BALL);
+    assert(pet_care_get()->placed[PET_GARDEN] == 0);
+    stats(65, 75, 70, 35);
+}
+
 static void legacy_furniture_and_warehouse_survive_reboot(void) {
     new_flash();
     uint8_t *old = flash + 32;
@@ -316,6 +328,7 @@ int main(void) {
     legacy_furniture_and_warehouse_survive_reboot();
     pendant_lamp_persists();
     display_mode_survives_reboot();
+    ball_placement_and_binding_survive_reboot();
     unattended_care_declines_slowly();
     exercise_charges_both_stats();
     actual_changes_survive_unplug();

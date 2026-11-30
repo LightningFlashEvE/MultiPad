@@ -27,13 +27,14 @@ const guide = loadModule('../electron/controller/petCareGuide.ts', { [pathToCata
 function payload(generation = 4, fields = {}, foodIds = [], headPet = [0, 0]) {
   const endOfFoods = 33 + foodIds.length * 6
   const p = Buffer.alloc(endOfFoods + 10 + (generation >= 11 ? 5 : generation >= 8 ? 3 : Number(generation === 7))
-    + (generation === 13 ? 17 : 0))
+    + (generation >= 13 ? 17 : 0) + (generation >= 14 ? 2 : 0))
   p.set([1,0,78,0,0,0,0,0,0,12,1,0,65,24,68,45,1,0,0])
   p[31] = 100
   p[32] = foodIds.length
   foodIds.forEach((id, i) => p.set([id,41+i*34,0,129,0,1],33+i*6))
   p.set([246,0,142,139,...headPet], endOfFoods)
-  if (generation === 13) p.set([98,0,116,222,0,0,100,0,8,8,8,8,8,8,8,8,15], p.length - 18)
+  if (generation >= 13) p.set([98,0,116,222,0,0,100,0,8,8,8,8,8,8,8,8,15], p.length - 18)
+  if (generation >= 14) p.writeUInt16LE(174, p.length - 24)
   if (generation >= 7) p[p.length - 1] = generation
   for (const [i,v] of Object.entries(fields)) p[Number(i)] = v
   return p.subarray(0, [0, 12, 19, endOfFoods, endOfFoods + 4, endOfFoods + 6, endOfFoods + 10, endOfFoods + 11][generation] ?? p.length)
@@ -53,7 +54,7 @@ test('serial protocol probes with reads, and transmits each supported owner gest
   const { default: ScreenReadback } = loadModule('../electron/controller/screenReadback.ts', {
     [pathToCatalog]: catalog, '../../src/utils/deviceScreenFormat': { DEVICE_SCREEN_SIZES: [] }
   })
-  for (const generation of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
+  for (const generation of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
     const writes = []
     const reader = new ScreenReadback(async request => {
       const requested = request.readUInt32LE(6), offset = request.readUInt32LE(11)
@@ -81,7 +82,7 @@ test('serial protocol probes with reads, and transmits each supported owner gest
         const reply = await reader.readPet({ command: 22, value: input })
         assert.equal(reply.state, generation >= 5 ? 'ready' : 'unsupported')
       }
-      assert.deepEqual(writes.filter(p=>!p.offset).map(p=>p.requested), [13,12,11,10,9,8,7,6,5,4,3,2].filter(g=>g>=generation))
+      assert.deepEqual(writes.filter(p=>!p.offset).map(p=>p.requested), [14,13,12,11,10,9,8,7,6,5,4,3,2].filter(g=>g>=generation))
       const mutations = writes.filter(p=>p.offset).map(p=>p.offset)
       assert.deepEqual(mutations, generation >= 5 ? [0,1,2,3,4].map(v=>22|(v<<8)) : [])
       for (const value of [16, 17])
@@ -98,8 +99,8 @@ test('serial protocol probes with reads, and transmits each supported owner gest
         assert.equal((await reader.readPet({ command: 28, value: 2 })).state, 'unavailable')
       }
       const table = 125 | (119 << 9)
-      assert.equal((await reader.readPet({command:29,value:table})).state, generation === 13 ? 'ready' : 'unsupported')
-      if (generation === 13) {
+      assert.equal((await reader.readPet({command:29,value:table})).state, generation >= 13 ? 'ready' : 'unsupported')
+      if (generation >= 13) {
         assert.equal(writes.at(-1).offset, 29 | (table << 8))
         assert.equal((await reader.readPet({command:31,value:1})).state, 'ready')
         assert.equal((await reader.readPet({command:31,value:9})).state, 'unavailable')
@@ -108,6 +109,8 @@ test('serial protocol probes with reads, and transmits each supported owner gest
         assert.equal(writes.at(-1).offset, 32)
         assert.equal((await reader.readPet({command:32,value:1})).state, 'unavailable')
       }
+      for (const [command, value] of [[7, 4], [11, 4], [8, 11]])
+        assert.equal((await reader.readPet({command, value})).state, generation === 14 ? 'ready' : 'unsupported')
       if (generation === 5) assert.equal((await reader.readPet({command:22,value:5})).state, 'unsupported')
     } finally {
       reader.close()
@@ -118,6 +121,11 @@ test('serial protocol probes with reads, and transmits each supported owner gest
   assert.equal(catalog.petLampState(4, 23).lit, true)
   assert.equal(catalog.petLampState(4 | 8 | 16, 12).lit, true)
   assert.equal(catalog.petLampState(4 | 8, 23).lit, false)
+  const ball = payload(14, {17:4,18:2,19:11,29:4})
+  assert.equal(catalog.petStateGeneration(ball), 14)
+  assert.equal(catalog.readStressBallX(ball, 14), 174)
+  ball.writeUInt16LE(0xffff, ball.length - 24)
+  assert.equal(catalog.petStateGeneration(ball), 0)
 })
 
 function fixture(t) {
@@ -614,8 +622,12 @@ test('owner inputs coalesce, interrupt stale plans and rearm a single idle round
   waitingTouch()
   await done()
   assert.equal(f.board.requests.filter(r=>r.command>0).length,1)
-  f.board.requests.length = 0
+  assert.equal(timer.ms, 200)
   responseSteps = ['rest']
+  await runTimer()
+  assert.deepEqual(latest(),[{type:'head_petted',gesture:'cw'},{type:'head_petted',gesture:'ccw'}])
+  assert.equal(observations.at(-1).previousAction, 'blink')
+  f.board.requests.length = 0
 
   // Automatic actions, our MCP feed, toy placement, fruit landing and toy recall do not wake AI.
   const quiet = timer
@@ -627,12 +639,13 @@ test('owner inputs coalesce, interrupt stale plans and rearm a single idle round
   await poll()
   await runTimer()
   assert.deepEqual(latest(),[{type:'fruit_queued',fruit:'banana'},{type:'toy_placed',toy:'carrot_toy'}])
-  assert.equal(timer.ms,60_000)
+  assert.equal(timer.ms,200)
 
   // A virtual bound key interrupts an in-flight idle inference. Polling its MCP echo cannot duplicate it.
+  const beforeFollowUp = observations.length
   stall=true;timer.fn()
-  for(let i=0;i<200 && observations.length<4;i++) await flush()
-  assert.equal(observations.length,4)
+  for(let i=0;i<200 && observations.length === beforeFollowUp;i++) await flush()
+  assert.equal(observations.length,beforeFollowUp + 1)
   ai.observePetOwnerCommand(session,12,0,payload(6,{19:1}))
   await done()
   assert(aborted)
@@ -723,6 +736,10 @@ test('owner inputs coalesce, interrupt stale plans and rearm a single idle round
   f.board.payload = payload(13, {13:64})
   responseCalls = [sequence([{behavior:'sleep',durationSeconds:300,untilEnergy:40},{behavior:'walk'}])]
   await runTimer()
+  assert.deepEqual(latest(), [{type:'fruit_queued',fruit:'banana'}])
+  assert.equal(timer.ms, 1200)
+  assert.equal(ai.getPetAiActivity().queue?.next, '睡觉')
+  await runTimer()
   assert.equal(timer.ms, 300_000)
   assert.equal(ai.getPetAiActivity().queue?.next, '散步')
   now += 60_000
@@ -737,6 +754,23 @@ test('owner inputs coalesce, interrupt stale plans and rearm a single idle round
   const afterWake = timer
   await poll()
   assert.equal(timer, afterWake)
+
+  // Plan during the interaction and keep the next step queued until the ball is free.
+  f.board.payload = payload(14, {17:4,18:2,30:4})
+  ai.observePetOwnerCommand(session,11,4,f.board.payload)
+  await runTimer()
+  assert.equal(timer.ms, 200)
+  responseCalls = [sequence([{behavior:'walk'}])]
+  await runTimer()
+  assert.deepEqual(latest(), [{type:'toy_played',toy:'stress_ball'}])
+  assert.equal(observations.at(-1).activeToy, 'stress_ball')
+  assert.equal(ai.getPetAiActivity().queue?.next, '散步')
+  const movesBefore = f.board.requests.filter(r => r.command > 0).length
+  await runTimer()
+  assert.equal(f.board.requests.filter(r => r.command > 0).length, movesBefore)
+  f.board.payload = payload(14, {30:4})
+  await runTimer()
+  assert.equal(f.board.requests.filter(r => r.command > 0).length, movesBefore + 1)
 
   await t.test('owner gestures during provider cooldown produce varied local reactions', async () => {
     f.board.payload = payload(13)

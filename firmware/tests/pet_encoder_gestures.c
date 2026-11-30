@@ -482,6 +482,29 @@ static void held_stroke_stays_at_the_end_of_its_travel(void) {
     scan(false, 0);
 }
 
+static void stress_ball_rolls_and_supports_the_rabbit(void) {
+    assert(pet_mode_control(1, 0) == 0 && pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(6, PET_GARDEN) == 0);
+    pet_care_adjust(100, 100, 70 - pet_care_get()->mood, 0);
+    assert(pet_mode_control(8, ITEM_STRESS_BALL) == 0);
+    assert(pet_mode_control(12, 0) == 0);
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_toy_phase() == 2);
+    advance(900);
+    assert(pet_mode_ball_x() > 174 && pet_mode_ball_x() - pet_mode_x() == 25 && pet_mode_y() == 139);
+    advance(1300);
+    assert(pet_mode_ball_x() == pet_mode_x() && pet_mode_y() == 119);
+    advance(1800);
+    assert(!pet_mode_active_toy() && pet_mode_ball_x() == 232 && pet_mode_y() == 139);
+    assert(pet_mode_control(11, TOY_STRESS_BALL) == 0);
+    for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
+    advance(1000);
+    assert(pet_mode_ball_x() < 232 && pet_mode_x() - pet_mode_ball_x() == 25);
+    assert(pet_mode_control(12, 0) == 0 && !pet_mode_active_toy());
+    assert(pet_care_get()->placed[PET_GARDEN] == 0);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
@@ -568,6 +591,7 @@ int main(void) {
     separate_taps_and_continued_rubs_reward_at_their_own_rate();
     restore_display_mode_draws_without_host();
     held_stroke_stays_at_the_end_of_its_travel();
+    stress_ball_rolls_and_supports_the_rabbit();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

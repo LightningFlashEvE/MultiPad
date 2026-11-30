@@ -26,6 +26,22 @@ test('ambient light changes within the hour and through midnight', () => {
   assert.equal(scene.sceneDarkness(23, 59), scene.sceneDarkness(0, 0))
 })
 
+test('stress ball rolls with the rabbit before supporting it and remains after play', () => {
+  const { world, state, tick } = preview(100)
+  assert.equal(world.use(7, catalog.stressBallToy), '')
+  for (let i = 0; i < 200 && state.toyPhase !== 2; i++) tick(25)
+  assert.equal(state.activeToy, catalog.stressBallToy)
+  tick(900)
+  assert(state.ballX > 174 && state.ballX - state.x === 25)
+  tick(1300)
+  assert.equal(state.x, state.ballX)
+  assert.equal(state.rabbitY, 119)
+  tick(1800)
+  assert.equal(state.activeToy, 0)
+  assert.equal(state.ballX, 232)
+  assert.equal(state.deployedToys[0], catalog.stressBallToy)
+})
+
 function preview(satiety = 65) {
   let now = 0
   let update

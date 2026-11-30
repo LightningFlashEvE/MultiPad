@@ -51,7 +51,7 @@ _Static_assert(sizeof(fruit_art) / sizeof(fruit_art[0]) == FRUIT_COUNT, "Each ke
 
 typedef struct {
     uint16_t left, right, row, bottom;
-    int16_t x, y, hutch_x, hutch_y, table_x, table_y, lamp_x, lamp_y;
+    int16_t x, y, hutch_x, hutch_y, table_x, table_y, lamp_x, lamp_y, ball_x;
     int8_t direction;
     uint8_t sprite;
     PetAction action;
@@ -90,6 +90,7 @@ typedef struct {
     FloorFood foods[PET_FLOOR_CAPACITY];
     uint8_t count, toy_source;
     uint32_t toy_dropped_at;
+    uint16_t ball_x;
     bool toy_falling, awaiting_play;
 } PetFloor;
 static PetFloor floors[PET_SCENE_COUNT];
@@ -116,7 +117,9 @@ static uint8_t event_count;
 
 enum { SOURCE_AUTOMATIC, SOURCE_PHYSICAL, SOURCE_MCP };
 enum { TOY_IDLE, TOY_APPROACHING, TOY_USING };
-enum { TOY_RABBIT_HUTCH = 1, TOY_CARROT, NURSERY_TABLE, ANY_SCENE = 255, CARROT_X = 174, CARROT_Y = 131 };
+enum { TOY_RABBIT_HUTCH = 1, NURSERY_TABLE = 3, ANY_SCENE = 255, CARROT_X = 174, CARROT_Y = 131 };
+enum { BALL_HOME_X = 174, BALL_Y = 129, BALL_RADIUS = 10, BALL_CONTACT = 25, BALL_PUSH_MS = 1500,
+       BALL_MOUNT_MS = 450, BALL_RIDE_MS = 1550, BALL_DISMOUNT_MS = 400 };
 enum { OK = 0, INVALID = 3, BUSY = 4, INACTIVE = 5 };
 
 typedef struct {
@@ -131,10 +134,20 @@ typedef struct {
 static const PetToy toys[] = {
     {TOY_RABBIT_HUTCH, PET_NURSERY, 0, -1, PET_SLEEP, 4500, 12},
     {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -2},
-    {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0}
+    {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0},
+    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_PUSH_MS + BALL_MOUNT_MS + BALL_RIDE_MS + BALL_DISMOUNT_MS, -2}
 };
 static const PetToy *active_toy;
 static uint8_t toy_phase, toy_source, walk_stops;
+static int16_t ball_origin;
+static int8_t ball_direction;
+
+static bool is_room_toy(uint8_t id) { return id == TOY_CARROT || id == TOY_STRESS_BALL; }
+
+uint16_t pet_mode_ball_x(void) {
+    uint16_t ball = current_floor()->ball_x;
+    return ball ? ball : BALL_HOME_X;
+}
 static bool bedtime, return_for_garden_food;
 static uint32_t timed_duration_ms;
 static uint8_t timed_energy_target;
@@ -202,7 +215,7 @@ static void change_background(uint8_t scene, uint8_t source) {
 
 static void end_toy(bool interrupted, uint8_t source, uint32_t now) {
     if (!active_toy) return;
-    record_event(active_toy->id != TOY_CARROT ? PET_EVENT_DECORATION_FINISHED : PET_EVENT_TOY_FINISHED,
+    record_event(is_room_toy(active_toy->id) ? PET_EVENT_TOY_FINISHED : PET_EVENT_DECORATION_FINISHED,
                  active_toy->id, source, interrupted);
     bool leave_table = !interrupted && active_toy->id == NURSERY_TABLE;
     active_toy = NULL;
@@ -217,6 +230,7 @@ static void end_toy(bool interrupted, uint8_t source, uint32_t now) {
 
 static int16_t target_x(void) {
     if (active_toy->id == NURSERY_TABLE) return pet_care_get()->table_x;
+    if (active_toy->id == TOY_STRESS_BALL) return ball_origin - ball_direction * BALL_CONTACT;
     return active_toy->id == TOY_RABBIT_HUTCH ? (int16_t)pet_care_get()->hutch_x : active_toy->target_x;
 }
 
@@ -235,14 +249,18 @@ static void aim_at_activity(void) {
 }
 
 static void start_toy(const PetToy *toy, bool long_sleep, uint8_t source, uint32_t now) {
-    if (toy->id == TOY_CARROT) current_floor()->awaiting_play = false;
+    if (is_room_toy(toy->id)) current_floor()->awaiting_play = false;
+    if (toy->id == TOY_STRESS_BALL) {
+        ball_origin = pet_mode_ball_x();
+        ball_direction = ball_origin <= BALL_HOME_X ? 1 : -1;
+    }
     active_toy = toy;
     toy_source = source;
     bedtime = long_sleep;
     toy_phase = TOY_APPROACHING;
     aim_at_activity();
     last_input = now;
-    record_event(toy->id != TOY_CARROT ? PET_EVENT_DECORATION_STARTED : PET_EVENT_TOY_STARTED,
+    record_event(is_room_toy(toy->id) ? PET_EVENT_TOY_STARTED : PET_EVENT_DECORATION_STARTED,
                  toy->id, source, 0);
     set_action_from(PET_WALK, now, source);
 }
@@ -255,6 +273,7 @@ static void place_toy(uint8_t id, uint8_t source, uint32_t now) {
         record_event(PET_EVENT_TOY_REMOVED, previous, source, scene);
     }
     pet_care_set_toy(scene, id);
+    if (id == TOY_STRESS_BALL) floor->ball_x = BALL_HOME_X;
     floor->awaiting_play = floor->toy_falling = id != 0;
     floor->toy_dropped_at = last_owner_input = last_input = now;
     floor->toy_source = source;
@@ -262,7 +281,7 @@ static void place_toy(uint8_t id, uint8_t source, uint32_t now) {
 }
 
 static uint8_t deploy_toy(uint8_t id, bool only_if_empty, uint8_t source, uint32_t now) {
-    if (!find_toy(id)) return INVALID;
+    if (!is_room_toy(id)) return INVALID;
     const uint8_t placed = pet_care_get()->placed[pet_care_get()->scene];
     if (only_if_empty && placed) return placed == id ? OK : BUSY;
     place_toy(placed == id ? 0 : id, source, now);
@@ -515,7 +534,7 @@ static uint8_t trigger_key(uint8_t key, uint8_t source, uint32_t now) {
         last_owner_input = now;
         return OK;
     }
-    return deploy_toy(TOY_CARROT, false, source, now);
+    return deploy_toy(item == ITEM_STRESS_BALL ? TOY_STRESS_BALL : TOY_CARROT, false, source, now);
 }
 
 bool pet_mode_key_down(uint8_t key) {
@@ -669,11 +688,10 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
             return OK;
         case DEPLOY_TOY:
         case PLACE_IF_EMPTY:
-            if (value != TOY_CARROT) return INVALID;
             return deploy_toy(value, opcode == PLACE_IF_EMPTY, SOURCE_MCP, now);
         case PLAY_TOY: {
             const PetToy *toy = find_toy(value);
-            if (!toy || value == TOY_RABBIT_HUTCH || pet_care_get()->placed[pet_care_get()->scene] != value) return INVALID;
+            if (!toy || !is_room_toy(value) || pet_care_get()->placed[pet_care_get()->scene] != value) return INVALID;
             if (current_floor()->toy_falling || (current_floor()->count && wants_food()) || active_toy) return BUSY;
             start_toy(toy, false, SOURCE_MCP, now);
             last_owner_input = now;
@@ -688,7 +706,7 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
         case TRIGGER_KEY:
             return value < PET_KEY_COUNT ? trigger_key(value, SOURCE_MCP, now) : INVALID;
         case BIND_KEY:
-            if ((value >> 4) >= PET_KEY_COUNT || (value & 15) > ITEM_CARROT) return INVALID;
+            if ((value >> 4) >= PET_KEY_COUNT || (value & 15) > ITEM_STRESS_BALL) return INVALID;
             pet_care_bind(value >> 4, value & 15);
             return OK;
         case FOLLOW_CLOCK:
@@ -750,6 +768,28 @@ static bool move_in_garden(uint32_t step_ms, uint8_t speed) {
     return false;
 }
 
+static void update_ball_play(PetFloor *floor, uint32_t elapsed) {
+    const int16_t end = ball_origin + ball_direction * 44;
+    if (elapsed < BALL_PUSH_MS) {
+        floor->ball_x = ball_origin + ball_direction * (int)(44 * elapsed / BALL_PUSH_MS);
+        x = (int)floor->ball_x - ball_direction * BALL_CONTACT;
+    } else if ((elapsed -= BALL_PUSH_MS) < BALL_MOUNT_MS) {
+        floor->ball_x = end;
+        x = end - ball_direction * (BALL_CONTACT - (int)(BALL_CONTACT * elapsed / BALL_MOUNT_MS));
+        y = GROUND - (int)(20 * elapsed / BALL_MOUNT_MS)
+            - (int)(36 * elapsed * (BALL_MOUNT_MS - elapsed) / (BALL_MOUNT_MS * BALL_MOUNT_MS));
+    } else if ((elapsed -= BALL_MOUNT_MS) < BALL_RIDE_MS) {
+        floor->ball_x = end + ball_direction * (int)(14 * elapsed / BALL_RIDE_MS);
+        x = floor->ball_x;
+        y = GROUND - 20;
+    } else {
+        elapsed -= BALL_RIDE_MS;
+        floor->ball_x = end + ball_direction * 14;
+        x = (int)floor->ball_x + ball_direction * (int)(BALL_CONTACT * elapsed / BALL_DISMOUNT_MS);
+        y = GROUND - 20 + (int)(20 * elapsed / BALL_DISMOUNT_MS);
+    }
+}
+
 static void update_action(uint32_t now, uint32_t step_ms) {
     const uint32_t elapsed = now - action_since;
     PetFloor *floor = current_floor();
@@ -781,7 +821,7 @@ static void update_action(uint32_t now, uint32_t step_ms) {
             if (approach_travel >= approach_distance) {
                 x = target_x();
                 y = target_y();
-                direction = active_toy->facing;
+                direction = active_toy->id == TOY_STRESS_BALL ? ball_direction : active_toy->facing;
                 toy_phase = TOY_USING;
                 set_action(active_toy->activity, now);
             } else {
@@ -789,10 +829,12 @@ static void update_action(uint32_t now, uint32_t step_ms) {
                 y = approach_y + (target_y() - approach_y) * approach_travel / approach_distance;
             }
         } else if (!bedtime && elapsed >= active_toy->duration_ms) {
-            const bool played = active_toy->id == TOY_CARROT;
+            const bool played = is_room_toy(active_toy->id);
             pet_care_adjust(played ? -1 : 0, active_toy->energy_delta, played ? 6 : 0,
                 played && toy_source != SOURCE_AUTOMATIC ? 1 : 0);
             end_toy(false, toy_source, now);
+        } else if (active_toy->id == TOY_STRESS_BALL) {
+            update_ball_play(floor, elapsed);
         }
         return;
     }
@@ -1033,6 +1075,8 @@ static int drop_offset(uint8_t progress) {
 static void include_toy(DirtyArea *area, const PetFrame *f) {
     if (f->visible_toy == TOY_CARROT)
         include_rect(area, CARROT_X - 10, CARROT_Y - 12 + drop_offset(f->drop), 28);
+    if (f->visible_toy == TOY_STRESS_BALL)
+        include_rect(area, f->ball_x - BALL_RADIUS, BALL_Y - BALL_RADIUS + drop_offset(f->drop), 2 * BALL_RADIUS + 1);
 }
 
 static int16_t pat_brow_x(const PetFrame *f) {
@@ -1060,13 +1104,20 @@ static void begin_frame(uint32_t now) {
         .bottom = DIRTY_BOTTOM, .x = x, .y = action == PET_BINKY ? y - dance_lift(elapsed) : y,
         .hutch_x = pet_care_get()->hutch_x, .hutch_y = pet_care_get()->hutch_y,
         .table_x = pet_care_get()->table_x, .table_y = pet_care_get()->table_y,
-        .lamp_x = pet_care_get()->lamp_x, .lamp_y = pet_care_get()->lamp_y,
+        .lamp_x = pet_care_get()->lamp_x, .lamp_y = pet_care_get()->lamp_y, .ball_x = pet_mode_ball_x(),
         .direction = direction, .sprite = sprite_frame(action_clip(elapsed), elapsed),
         .action = action, .elapsed = elapsed, .hour = hour, .minute = minute, .season = season,
         .scene = scene, .visible_toy = pet_care_get()->placed[scene], .using_toy = using,
         .stock_notice = stock_notice, .drop = pet_mode_toy_drop(), .bowl = action == PET_EAT && !fruit && !active_toy,
         .lamp_installed = lamp, .lamp_lit = lamp && pet_mode_lamp_is_lit()
     };
+    if (using == TOY_STRESS_BALL) {
+        if (elapsed >= BALL_PUSH_MS + BALL_MOUNT_MS) {
+            const bool riding = elapsed < BALL_PUSH_MS + BALL_MOUNT_MS + BALL_RIDE_MS;
+            next.sprite = sprite_frame(riding ? RABBIT_SLEEP : RABBIT_JUMP, elapsed);
+        } else if (elapsed >= BALL_PUSH_MS) next.sprite = sprite_frame(RABBIT_JUMP, elapsed - BALL_PUSH_MS);
+        else next.y += 3;
+    }
     uint16_t remaining = head_pat_remaining(now);
     if (remaining) {
         next.patting = true;
@@ -1083,7 +1134,7 @@ static void begin_frame(uint32_t now) {
     if (next.bottom > LCD_HEIGHT) next.bottom = LCD_HEIGHT;
     include_pat(&area, &frame);
     include_pat(&area, &next);
-    if (next.visible_toy != frame.visible_toy || next.drop != frame.drop) {
+    if (next.visible_toy != frame.visible_toy || next.drop != frame.drop || next.ball_x != frame.ball_x) {
         include_toy(&area, &frame);
         include_toy(&area, &next);
     }
@@ -1212,6 +1263,20 @@ static void paint_fruit(uint8_t *line, uint16_t row, const PetFloorFood *food) {
         }
         const int16_t left = food->x - FRUIT_RADIUS + column * 2;
         paint_span(line, left, left + 2, color);
+    }
+}
+
+static void paint_stress_ball(uint8_t *line, uint16_t row) {
+    const int dy = (int)row - BALL_Y - drop_offset(frame.drop);
+    if (abs(dy) > BALL_RADIUS) return;
+    const int rotation = (frame.ball_x / 4) % 7 - 3;
+    for (int dx = -BALL_RADIUS; dx <= BALL_RADIUS; dx++) {
+        const int distance = dx * dx + dy * dy;
+        if (distance > 100) continue;
+        uint16_t color = distance >= 84 ? HEX565(0x3c6070) : dy >= 5 ? HEX565(0x498e8c) : HEX565(0x77c9b8);
+        if (distance < 84 && ((dx + 3) * (dx + 3) + (dy + 4) * (dy + 4) <= 7 || dx == rotation - dy / 2))
+            color = HEX565(0xb4e7ce);
+        paint_span(line, frame.ball_x + dx, frame.ball_x + dx + 1, color);
     }
 }
 
@@ -1396,6 +1461,7 @@ static void paint_row(uint8_t *line, uint16_t row) {
     }
     if (nursery) paint_hutch(line, row);
     if (frame.visible_toy == TOY_CARROT) paint_carrot(line, row);
+    if (frame.visible_toy == TOY_STRESS_BALL) paint_stress_ball(line, row);
     for (unsigned i = 0; i < frame.food_count; i++) {
         if (frame.foods[i].stage != FOOD_EATING) paint_fruit(line, row, &frame.foods[i]);
     }

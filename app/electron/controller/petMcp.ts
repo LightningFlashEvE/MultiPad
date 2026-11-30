@@ -7,7 +7,7 @@ import { z } from 'zod'
 import SerialConnect from './serialPort'
 import { petCareGuide, petServerInstructions } from './petCareGuide'
 import type { PetRequest } from './screenReadback'
-import { invertPetEnergy, petActions, playableActions, petScenes, petRoomItems, petToyIds, petToyPhases, petFruitIds as fruits,
+import { invertPetEnergy, petActions, playableActions, petScenes, petRoomItems, petToyIds, petToyPhases, readStressBallX, stressBallToy, petFruitIds as fruits,
   petItems, toysForScene, petStateGeneration, petFoodStages, petHeadGestures, petDecorations, hutchBounds, timedPetActions, petMaxDurationSeconds, petTimedActionCommand, petLampCommand, petLampGeneration, petLampState, petAutoSleepEnergy, petRecoveredEnergy,
   readPetWarehouse, petWarehouseBytes, petFruitStockMessage, petOutOfStockStatus } from '../../src/utils/petCatalog'
 
@@ -91,6 +91,7 @@ function decodeState(payload: Buffer, session?: string) {
     stats: extended ? { satiety: payload[12], energy: invertPetEnergy(payload[13]), mood: payload[14], affection: payload[15] } : null,
     scene,
     activeToy: extended && !visitingHutch && !visitingTable ? toyForWireId(payload[17]) : null,
+    stressBallX: readStressBallX(payload, generation) ?? null,
     toyPhase: visitingHutch || visitingTable ? 'idle' : phase,
     activeDecoration: visitingTable ? 'nursery_table' : visitingHutch ? 'rabbit_hutch' : null,
     decorationPhase: generation >= 4 ? (visitingTable || visitingHutch ? phase : 'idle') : null,
@@ -237,7 +238,7 @@ async function result(run: () => Promise<Record<string, unknown>>) {
   }
 }
 
-const behaviors = [...playableActions, ...fruits, ...petScenes, 'place_carrot', 'play_carrot', 'visit_hutch'] as const
+const behaviors = [...playableActions, ...fruits, ...petScenes, 'place_carrot', 'play_carrot', 'place_stress_ball', 'play_stress_ball', 'visit_hutch'] as const
 export const actionTiming = {
   durationSeconds: z.number().int().min(1).max(petMaxDurationSeconds).optional(),
   untilEnergy: z.number().int().min(40).max(90).optional()
@@ -277,6 +278,8 @@ function automaticBehaviors(s: Awaited<ReturnType<typeof command>>, rabbitOnly =
       (!s.warehouse || s.warehouse.snacks[snack] > 0)
     if (b === 'place_carrot') return canPlay && a.placeToys.includes('carrot_toy') && s.scene && !s.deployedToys?.[s.scene]
     if (b === 'play_carrot') return canPlay && a.interactToys.includes('carrot_toy')
+    if (b === 'place_stress_ball') return canPlay && a.placeToys.includes('stress_ball') && s.scene && !s.deployedToys?.[s.scene]
+    if (b === 'play_stress_ball') return canPlay && a.interactToys.includes('stress_ball')
     if (b === 'visit_hutch') return canSleep && a.visitDecorations.length > 0
     if (b === 'garden' || b === 'nursery') return s.scene !== b && a.scenes.includes(b)
     if (rabbitOnly) {
@@ -299,6 +302,7 @@ function behaviorCommand(b: typeof behaviors[number], durationSeconds?: number, 
   const fruit = fruits.findIndex(f => f === b)
   if (fruit >= 0) return [commands.feed, fruit + 1]
   if (b === 'place_carrot' || b === 'play_carrot') return [b === 'place_carrot' ? commands.placeToy : commands.interactToy, 2]
+  if (b === 'place_stress_ball' || b === 'play_stress_ball') return [b === 'place_stress_ball' ? commands.placeToy : commands.interactToy, stressBallToy]
   if (b === 'visit_hutch') return [commands.visitHutch, 0]
   if (b === 'garden' || b === 'nursery') return [commands.scene, petScenes.indexOf(b)]
   return [commands.action, petActions.findIndex(action => action === b)]

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, type PetWarehouse } from '../../utils/petCatalog'
+import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, stressBallToy, type PetWarehouse } from '../../utils/petCatalog'
 
 const props = defineProps<{
   selected: number
@@ -27,7 +27,7 @@ const independentHutch = computed(() => !props.connected || props.generation >= 
 const groups = computed(() => [
   { title: '零食', entries: petItems.filter(item => item.kind === 'fruit') },
   { title: '玩具', entries: petItems.filter(item =>
-    item.kind === 'toy' && (!props.warehouse || Boolean(props.warehouse.owned & petOwnedCarrot)) ||
+    item.kind === 'toy' && (item.wireId === stressBallToy || !props.warehouse || Boolean(props.warehouse.owned & petOwnedCarrot)) ||
     !independentHutch.value && item.kind === 'decoration') },
 ].filter(group => group.entries.length))
 const available = computed(() => !props.connected || props.generation >= selectedItem.value.minGeneration)
@@ -85,7 +85,7 @@ const boundLabel = (id: number) => petItems.find(item => item.itemId === id)?.la
       <p v-else>点选按键绑定当前道具，再点一次解除。</p>
       <div class="keys" role="group" :aria-label="selectedItem.label + '的按键绑定'">
         <button v-for="key in 8" :key="key" type="button" :aria-pressed="bindings?.[key - 1] === selected"
-          :disabled="!bindings || !connected || busy" @click="emit('bind', key - 1, bindings?.[key - 1] === selected ? 0 : selected)">
+          :disabled="!bindings || !connected || busy || !available" @click="emit('bind', key - 1, bindings?.[key - 1] === selected ? 0 : selected)">
           <b>K{{ key }}</b><span>{{ bindings ? boundLabel(bindings[key - 1]) : '—' }}</span>
         </button>
       </div>

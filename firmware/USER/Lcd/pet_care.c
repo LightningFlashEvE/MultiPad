@@ -56,6 +56,7 @@ static bool valid(const uint8_t *record, unsigned bytes) {
             (record[23] == 1 || !valid_hutch_position(record[24] | record[25] << 8, record[26]))) return false;
     }
     if (bytes == RECORD_BYTES) {
+        if (record[49] > 3) return false;
         if (!valid_furniture_position(PET_TABLE, record[30] | record[31] << 8, record[32]) ||
             !valid_furniture_position(PET_LAMP, record[33] | record[34] << 8, record[35]) ||
             (record[36] | record[37] << 8) > PET_MAX_COINS || record[46] > PET_STARTER_ITEMS) return false;
@@ -119,6 +120,10 @@ void pet_care_init(uint16_t flash_id) {
                 memcpy(care.stock, record + 38, PET_SNACKS);
                 care.owned_items = record[46];
                 care.pet_mode_enabled = record[47] == 1;
+                for (unsigned k = 0; k < PET_KEY_COUNT; k++)
+                    if (record[48] & (1u << k)) care.bindings[k] = ITEM_STRESS_BALL;
+                for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++)
+                    if (record[49] & (1u << scene)) care.placed[scene] = TOY_STRESS_BALL;
             }
             next_slot = (base + (i + bytes + RECORD_BYTES - 1) / RECORD_BYTES) % SLOTS;
         }
@@ -146,14 +151,14 @@ void pet_care_set_scene(uint8_t scene) {
 }
 
 void pet_care_bind(uint8_t key, uint8_t item) {
-    if (key >= PET_KEY_COUNT || item > ITEM_CARROT || care.bindings[key] == item) return;
+    if (key >= PET_KEY_COUNT || item > ITEM_STRESS_BALL || care.bindings[key] == item) return;
     care.bindings[key] = item;
     dirty = true;
     pet_care_save();
 }
 
 void pet_care_set_toy(uint8_t scene, uint8_t toy) {
-    if (scene >= PET_SCENE_COUNT || (toy != 0 && toy != 2) || care.placed[scene] == toy) return;
+    if (scene >= PET_SCENE_COUNT || (toy && toy != TOY_CARROT && toy != TOY_STRESS_BALL) || care.placed[scene] == toy) return;
     care.placed[scene] = toy;
     dirty = true;
     pet_care_save();
@@ -375,6 +380,15 @@ static bool append_record(void) {
     record[46] = care.owned_items;
     /* Older V4 records left this byte zero, which restores work mode. */
     record[47] = care.pet_mode_enabled;
+    /* Older firmware still reads the care record and treats the new item as empty. */
+    for (unsigned k = 0; k < PET_KEY_COUNT; k++) if (care.bindings[k] == ITEM_STRESS_BALL) {
+        record[14 + k] = 0;
+        record[48] |= 1u << k;
+    }
+    for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++) if (care.placed[scene] == TOY_STRESS_BALL) {
+        record[22 + scene] = 0;
+        record[49] |= 1u << scene;
+    }
     uint16_t crc = crc16(record, sizeof(record));
     record[RECORD_BYTES-2] = (uint8_t)crc;
     record[RECORD_BYTES-1] = (uint8_t)(crc >> 8);
