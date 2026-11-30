@@ -492,7 +492,11 @@ static void rabbit_pushes_and_hugs_the_stress_ball(void) {
     assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
     advance(100);
     assert(pet_mode_key_down(0));
-    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL && pet_mode_toy_drop() > 0);
+    assert(pet_care_get()->placed[PET_GARDEN] == 0 && !pet_mode_active_toy() && pet_mode_toy_drop() == 100);
+    advance(100);
+    assert(pet_mode_key_down(0));
+    advance(100);
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL && pet_mode_toy_drop() < 100);
     for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
     assert(pet_mode_active_toy() == TOY_STRESS_BALL && pet_mode_toy_phase() == 2);
     advance(900);
@@ -507,13 +511,15 @@ static void rabbit_pushes_and_hugs_the_stress_ball(void) {
     assert(pet_mode_ball_x() == 218 && pet_mode_ball_x() - pet_mode_x() > 6 && pet_mode_y() == 139);
     advance(350);
     assert(!pet_mode_active_toy() && pet_mode_ball_x() == 218 && pet_mode_y() == 139);
-    assert(pet_mode_control(12, 0) == 0);
+    assert(pet_mode_control(11, TOY_STRESS_BALL) == 0);
     for (unsigned i = 0; i < 6000 && pet_mode_toy_phase() != 2; i++) advance(1);
     advance(1000);
     assert(pet_mode_ball_x() < 218 && pet_mode_x() - pet_mode_ball_x() == 30);
-    assert(pet_mode_control(12, 0) == 0 && pet_mode_active_toy() == TOY_STRESS_BALL);
-    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0 && !pet_mode_active_toy());
+    assert(pet_mode_control(12, 0) == 0 && !pet_mode_active_toy());
     assert(pet_care_get()->placed[PET_GARDEN] == 0);
+    assert(pet_mode_control(12, 0) == 0);
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
 }
 
 static void dropping_the_ball_invites_the_sleeping_rabbit(void) {

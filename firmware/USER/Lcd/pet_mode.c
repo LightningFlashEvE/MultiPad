@@ -302,13 +302,12 @@ static uint8_t deploy_toy(uint8_t id, bool only_if_empty, uint8_t source, uint32
     return OK;
 }
 
-static bool request_ball_play(uint8_t source, uint32_t now) {
+static void request_ball_play(uint8_t source, uint32_t now) {
     PetFloor *floor = current_floor();
-    if (floor->awaiting_play || (active_toy && active_toy->id == TOY_STRESS_BALL)) return false;
+    if (floor->awaiting_play || (active_toy && active_toy->id == TOY_STRESS_BALL)) return;
     floor->awaiting_play = true;
     floor->toy_source = source;
     last_owner_input = last_input = now;
-    return true;
 }
 
 static void visit_hutch(bool long_sleep, uint8_t source, uint32_t now) {
@@ -558,17 +557,13 @@ static uint8_t trigger_key(uint8_t key, uint8_t source, uint32_t now) {
         last_owner_input = now;
         return OK;
     }
-    if (item == ITEM_STRESS_BALL) {
-        const uint8_t scene = pet_care_get()->scene;
-        if (pet_care_get()->placed[scene] != TOY_STRESS_BALL) {
-            place_toy(TOY_STRESS_BALL, source, now);
-            record_event(PET_EVENT_TOY_PLAY_REQUESTED, TOY_STRESS_BALL, source, scene | PET_TOY_REQUEST_PLACED);
-        } else if (request_ball_play(source, now)) {
-            record_event(PET_EVENT_TOY_PLAY_REQUESTED, TOY_STRESS_BALL, source, scene);
-        }
-        return OK;
-    }
-    return deploy_toy(TOY_CARROT, false, source, now);
+    const uint8_t toy = item == ITEM_STRESS_BALL ? TOY_STRESS_BALL : TOY_CARROT;
+    const uint8_t result = deploy_toy(toy, false, source, now);
+    const uint8_t scene = pet_care_get()->scene;
+    // The desktop AI uses this event to follow up on ball placement.
+    if (result == OK && toy == TOY_STRESS_BALL && pet_care_get()->placed[scene] == toy)
+        record_event(PET_EVENT_TOY_PLAY_REQUESTED, toy, source, scene | PET_TOY_REQUEST_PLACED);
+    return result;
 }
 
 bool pet_mode_key_down(uint8_t key) {
