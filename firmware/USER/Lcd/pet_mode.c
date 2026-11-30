@@ -139,9 +139,9 @@ typedef struct {
 
 static const PetToy toys[] = {
     {TOY_RABBIT_HUTCH, PET_NURSERY, 0, -1, PET_SLEEP, 4500, 12},
-    {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -2},
+    {TOY_CARROT, ANY_SCENE, CARROT_X - 23, 1, PET_EAT, 2400, -1},
     {NURSERY_TABLE, PET_NURSERY, 98, -1, PET_INSPECT_TABLE, 3400, 0},
-    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_RELEASE_AT + BALL_RELEASE_MS, -2}
+    {TOY_STRESS_BALL, ANY_SCENE, 0, 1, PET_WALK, BALL_RELEASE_AT + BALL_RELEASE_MS, -1}
 };
 static const PetToy *active_toy;
 static uint8_t toy_phase, toy_source, walk_stops;

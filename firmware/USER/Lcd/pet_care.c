@@ -277,13 +277,13 @@ bool pet_care_set_stat(uint8_t index, uint8_t value) {
     return !dirty;
 }
 
-static void update_energy(uint32_t elapsed_ms, bool sleeping) {
+static void update_energy(uint32_t elapsed_ms, bool sleeping, unsigned awake_rate) {
     if (was_sleeping != sleeping) {
         energy_ms = 0;
         was_sleeping = sleeping;
     }
-    const uint32_t interval = sleeping ? PET_SLEEP_RECOVERY_MS : 60000;
-    energy_ms += elapsed_ms;
+    const uint32_t interval = sleeping ? PET_SLEEP_RECOVERY_MS : PET_UNATTENDED_ENERGY_DECAY_MS;
+    energy_ms += elapsed_ms * (sleeping ? 1u : awake_rate);
     while (energy_ms >= interval) {
         energy_ms -= interval;
         adjust(&pending_stats.energy, sleeping ? 1 : -1);
@@ -297,13 +297,11 @@ void pet_care_tick(uint32_t elapsed_ms, bool sleeping, unsigned exertion, bool u
     if (unattended) {
         if (bond_ms >= 60000u) dirty = true;
         metabolism_ms = exercise_ms = bond_ms = 0;
-        if (sleeping) update_energy(elapsed_ms, true);
-        else energy_ms = 0;
+        update_energy(elapsed_ms, sleeping, 1);
         unattended_ms += elapsed_ms;
         if (unattended_ms >= PET_UNATTENDED_DECAY_MS) {
             unattended_ms -= PET_UNATTENDED_DECAY_MS;
             adjust(&pending_stats.satiety, -1);
-            if (!sleeping) adjust(&pending_stats.energy, -1);
             adjust(&pending_stats.mood, -1);
             adjust(&pending_stats.affection, -1);
         }
@@ -321,13 +319,14 @@ void pet_care_tick(uint32_t elapsed_ms, bool sleeping, unsigned exertion, bool u
         }
         if (bond_ms / 60000u != saved_minutes) dirty = true;
     }
-    update_energy(elapsed_ms, sleeping);
+    /* While attended, resting counts twice as fast as unattended time.
+     * Movement adds one or two more shares of that rate. */
+    update_energy(elapsed_ms, sleeping, 2 * (1 + exertion));
     exercise_ms += elapsed_ms * exertion;
     if (exercise_ms >= 60000u) {
         const int cost = exercise_ms / 60000u;
         exercise_ms %= 60000u;
         adjust(&pending_stats.satiety, -cost);
-        adjust(&pending_stats.energy, -cost);
     }
     metabolism_ms += elapsed_ms;
     if (metabolism_ms >= 60000) {

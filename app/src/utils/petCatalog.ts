@@ -2,6 +2,8 @@
 export const petCareGraceMs = 300_000
 export const petUnattendedDecayMs = 120_000
 export const petSleepRecoveryMs = 30_000
+export const petUnattendedEnergyDecayMs = 240_000
+export const petToyEnergyCost = 1
 export const petRunDurationMs = 2300
 export const petRunMinX = 46
 export const petRunMaxX = 274

@@ -28,6 +28,7 @@ test('ambient light changes within the hour and through midnight', () => {
 
 test('rabbit pushes the ball, braces against it on the ground, then steps back', () => {
   const { world, state, tick } = preview(100)
+  const energy = state.stats.energy
   assert.equal(world.use(7, catalog.stressBallToy), '')
   for (let i = 0; i < 200 && state.toyPhase !== 2; i++) tick(25)
   assert.equal(state.activeToy, catalog.stressBallToy)
@@ -51,6 +52,7 @@ test('rabbit pushes the ball, braces against it on the ground, then steps back',
   assert.equal(state.activeToy, 0)
   assert.equal(state.ballX, 218)
   assert.equal(state.deployedToys[0], catalog.stressBallToy)
+  assert.equal(state.stats.energy, energy - 1)
 })
 
 test('placing the ball wakes a happy rabbit after it lands and replay waits for food', () => {
@@ -285,14 +287,18 @@ test('manual edits set only the chosen stat and reject invalid input', () => {
   assert.deepEqual(state.stats, {satiety:0, energy:100, mood:52, affection:83})
 })
 
-test('continuous running spends both energy and fullness before the base minute elapses', () => {
+test('continuous running spends fullness after 30 seconds and energy after 40 seconds', () => {
   const {world,state,tick} = preview()
   const {energy,satiety} = state.stats
-  for(let i=0;i<15;i++){
+  for(let i=0;i<20;i++){
     state.x = catalog.petRunMinX
     state.facing = 1
     world.use(3,6)
     tick(2000)
+    if (i === 14) {
+      assert.equal(state.stats.energy,energy)
+      assert.equal(state.stats.satiety,satiety-1)
+    }
   }
   assert.equal(state.stats.energy,energy-1)
   assert.equal(state.stats.satiety,satiety-1)
@@ -321,8 +327,11 @@ test('unattended stats fall while awake, and a head pat restarts the grace perio
   state.stats.energy = 100
   tick(catalog.petCareGraceMs - 25)
   const before = {...state.stats}
-  tick(catalog.petUnattendedDecayMs)
-  for (const key of Object.keys(before)) assert.equal(state.stats[key], before[key] - 1)
+  tick(2 * catalog.petUnattendedDecayMs)
+  assert.deepEqual(state.stats, {
+    satiety: before.satiety - 2, energy: before.energy - 1,
+    mood: before.mood - 2, affection: before.affection - 2
+  })
   world.use(22, 0)
   const treated = {...state.stats}
   tick(25)
@@ -471,13 +480,13 @@ test('completed toy interactions and gestures reward once each, recalled toys do
   tick(4000)
   assert.equal(state.deployedToys[0], 2)
   assert.equal(state.activeToy, 0)
-  assert.equal(state.stats.energy, 73)
+  assert.equal(state.stats.energy, 74)
   assert.equal(state.stats.mood, 76)
   world.use(11, 2)
   tick(2600)
   world.use(15, 0)
   tick(7000)
-  assert.equal(state.stats.energy, 83)
+  assert.equal(state.stats.energy, 85)
   assert.equal(state.stats.mood, 82)
   world.use(3, 11)
   tick(2100)
@@ -520,9 +529,10 @@ test('the hutch moves independently of the carrot, including during approach and
   world.use(3, 0)
   assert.equal(state.rabbitY, 139)
   assert.equal(state.hutchPosition.x, 280)
+  const energyBeforeRest = state.stats.energy
   world.use(15, 0)
   tick(5500)
   assert.equal(state.activeToy, 0)
-  assert.equal(state.stats.energy, 85)
+  assert.equal(state.stats.energy, energyBeforeRest + 12)
   assert.equal(state.deployedToys[1], 0)
 })

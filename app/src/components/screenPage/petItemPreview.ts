@@ -2,7 +2,8 @@ import type { PetState } from './petDisplay'
 import { moveRubIndex, rubCenter } from './petHeadPat'
 import { petRubRewardMs, isStatValue, petStats, binkyChance, binkyDuration, binkyMotion, defaultHutchPosition, isHutchPosition, petFurniture,
   petRunBoundary, petRunDurationMs, petRunFacing, petRunPosition, stressBall, stressBallMotion, stressBallToy,
-  petCareGraceMs, petUnattendedDecayMs, petSleepRecoveryMs, petLampCommand, petToggleLampCommand, petLampIsLit, petDaydreamMs,
+  petCareGraceMs, petUnattendedDecayMs, petSleepRecoveryMs, petUnattendedEnergyDecayMs, petToyEnergyCost,
+  petLampCommand, petToggleLampCommand, petLampIsLit, petDaydreamMs,
   petGazeOwnerMs, petAutoSleepIdleMs, petAutoSleepEnergy, petRecoveredEnergy,
   petAutoToyMinMs, petAutoToySpreadMs, petAutoToyOwnerQuietMs } from '../../utils/petCatalog'
 
@@ -112,11 +113,11 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     startActivity(1, bedtime, gardenFood, automatic ? petRecoveredEnergy : 95)
   }
 
-  function updateEnergy(sleeping: boolean, dt: number) {
+  function updateEnergy(sleeping: boolean, dt: number, awakeRate: number) {
     if (wasSleeping !== sleeping) energyMs = 0
     wasSleeping = sleeping
-    energyMs += dt
-    const interval = sleeping ? petSleepRecoveryMs : 60_000
+    energyMs += dt * (sleeping ? 1 : awakeRate)
+    const interval = sleeping ? petSleepRecoveryMs : petUnattendedEnergyDecayMs
     const steps = Math.floor(energyMs / interval)
     if (steps) { reward(0, sleeping ? steps : -steps, 0, 0); energyMs %= interval }
   }
@@ -129,13 +130,15 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
         reward(0, 0, 0, -1)
       }
     }
-    updateEnergy(pet.action === 2 && !!play?.bedtime, dt)
+    let exertion = 0
     if (!pet.headPatRemaining) {
-      if (pet.action === 1 || pet.action === 5) exerciseMs += dt
-      if ([6, 7, 9, 15].includes(pet.action)) exerciseMs += 2 * dt
-      const cost = Math.floor(exerciseMs / 60_000)
-      if (cost) { reward(-cost, -cost, 0, 0); exerciseMs %= 60_000 }
+      if (pet.action === 1 || pet.action === 5) exertion = 1
+      if ([6, 7, 9, 15].includes(pet.action)) exertion = 2
     }
+    updateEnergy(pet.action === 2 && !!play?.bedtime, dt, 2 * (1 + exertion))
+    exerciseMs += dt * exertion
+    const cost = Math.floor(exerciseMs / 60_000)
+    if (cost) { reward(-cost, 0, 0, 0); exerciseMs %= 60_000 }
     metabolism += dt
     if (metabolism >= 60_000) {
       reward(-1, 0, stats.satiety < 25 || stats.energy < 15 ? -1 : 0, 0)
@@ -155,12 +158,11 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
     if (unattended) {
       const sleeping = pet.action === 2 && !!play?.bedtime
       metabolism = exerciseMs = bondMs = 0
-      if (sleeping) updateEnergy(true, dt)
-      else energyMs = 0
+      updateEnergy(sleeping, dt, 1)
       unattendedMs += dt
       if (unattendedMs >= petUnattendedDecayMs) {
         unattendedMs -= petUnattendedDecayMs
-        reward(-1, sleeping ? 0 : -1, -1, -1)
+        reward(-1, 0, -1, -1)
       }
     } else {
       unattendedMs = 0
@@ -259,7 +261,7 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
         leavingTable = play.item === 3
         if (hutch) reward(0, 12, 0, 0)
         else if (play.item === 2 || play.ball) {
-          reward(-1, -2, 6, play.autonomous ? 0 : 1)
+          reward(-1, -petToyEnergyCost, 6, play.autonomous ? 0 : 1)
           deferAutoPlay()
         }
         lastInput = time
