@@ -15,6 +15,8 @@ vm.runInNewContext(compile('../src/utils/petCatalog.ts'), { exports: catalog })
 const outputText = compile('../src/components/screenPage/petItemPreview.ts')
 const scene = {}
 vm.runInNewContext(compile('../src/components/screenPage/petScene.ts'), { exports: scene })
+const headPat = {}
+vm.runInNewContext(compile('../src/components/screenPage/petHeadPat.ts'), { exports: headPat })
 
 test('ambient light changes within the hour and through midnight', () => {
   assert.equal(scene.sceneDarkness(12, 0), 0)
@@ -29,6 +31,7 @@ function preview(satiety = 65) {
   let update
   let bedtime = false
   const context = { exports: {}, require: module => {
+    if (module === './petHeadPat') return headPat
     assert.equal(module, '../../utils/petCatalog')
     return catalog
   }, Date: { now: () => now }, window: {
@@ -101,6 +104,37 @@ test('head strokes overlay bedtime and late detents of the same press earn no ex
   world.use(22, 0)
   assert.equal(state.stats.affection, 37)
   assert.equal(state.stats.satiety, 100)
+})
+
+test('a clockwise stroke advances right for both rabbit facings and stops at the edge', () => {
+  const animation = {}
+  vm.runInNewContext(compile('../src/components/screenPage/petAnimation.ts'), { exports: animation, require(name) {
+    if (name === './petHeadPat') return headPat
+    if (name.endsWith('.png')) return {}
+    return { default: require(name.replace('../../assets/', '../src/assets/')) }
+  } })
+  function paintedLeft(facing, phase) {
+    const skinX = []
+    const canvas = { save() {}, restore() {}, translate() {}, scale() {}, fillStyle: '', fillRect(x, _y, w) {
+      if (this.fillStyle === '#ffdab7') skinX.push(facing > 0 ? x : -x - w)
+    } }
+    animation.drawRabbitHeadPat(canvas, 0, 0, facing, 0, 1, phase)
+    return Math.min(...skinX)
+  }
+  for (const facing of [-1, 1]) {
+    const positions = [2, 3, 4, 5, 6, 7, 8, 9].map(phase => paintedLeft(facing, phase))
+    assert(positions.every((x, index) => index === 0 || x > positions[index - 1]))
+  }
+
+  const { world, state } = preview()
+  world.use(22, 1)
+  assert.equal(state.headPatPhase, 6)
+  for (let i = 0; i < 9; i++) world.use(22, 3)
+  assert.equal(state.headPatPhase, 9)
+  world.use(22, 4)
+  assert.equal(state.headPatPhase, 8)
+  for (let i = 0; i < 9; i++) world.use(22, 4)
+  assert.equal(state.headPatPhase, 2)
 })
 
 test('separate taps and prolonged active rubs earn affection while holding still does not', () => {

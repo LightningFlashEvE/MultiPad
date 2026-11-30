@@ -264,7 +264,7 @@ onMounted(() => {
       display!.restore()
     }
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
-      ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now)) : undefined
+      ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined
     const drawFood = (id: number, cx: number, cy: number) =>
       display!.drawImage(items, (id - 1) * 16 + 3, 3, 9, 9, cx - 9, cy - 9, 18, 18)
     if (foods && items.complete && items.naturalWidth) {

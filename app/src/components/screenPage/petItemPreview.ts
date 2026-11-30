@@ -1,4 +1,5 @@
 import type { PetState } from './petDisplay'
+import { moveRubIndex, rubCenter } from './petHeadPat'
 import { petRubRewardMs, isStatValue, petStats, binkyChance, binkyDuration, binkyMotion, defaultHutchPosition, isHutchPosition, petFurniture,
   petRunBoundary, petRunDurationMs, petRunFacing, petRunPosition,
   petCareGraceMs, petUnattendedDecayMs, petSleepRecoveryMs, petLampCommand, petToggleLampCommand, petLampIsLit, petDaydreamMs, petGazeOwnerMs, petAutoSleepIdleMs, petAutoSleepEnergy, petRecoveredEnergy } from '../../utils/petCatalog'
@@ -30,7 +31,7 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
   let unattendedMs = 0
   let lastPatReward = 0
   let patUntil = 0
-  let rubIndex = 2
+  let rubIndex = rubCenter
   let metabolism = 0
   let bondMs = 0
   let energyMs = 0
@@ -314,10 +315,12 @@ export function createPetItemPreview(state: () => PetState, setBedtime: (enabled
         reward(0, 0, 0, 1)
         lastPatReward = time
       }
+      if (newGesture || time >= patUntil) rubIndex = rubCenter
       patUntil = time + 1200
       pet.headPatKind = value >= 8 ? (value < 16 ? 1 : 2) : value > 2 ? value - 2 : value
-      if (value <= 2) rubIndex = 2
-      rubIndex = value >= 8 ? value % 8 : (rubIndex + (pet.headPatKind === 1 ? 1 : 7)) % 8
+      if (pet.headPatKind) {
+        rubIndex = value >= 8 ? value % 8 : moveRubIndex(rubIndex, pet.headPatKind === 1 ? 1 : -1)
+      }
       pet.headPatPhase = 2 + rubIndex
     } else if (command === 2) {
       if (room.foods.length >= 8) return '场内已有八份零食。'

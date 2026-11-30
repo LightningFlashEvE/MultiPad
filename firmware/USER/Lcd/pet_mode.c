@@ -20,6 +20,8 @@ enum {
     ENCODER_HOLD_MS = 1200,
     HEAD_PAT_MS = 1200,
     RUB_REWARD_MS = 3000,
+    RUB_CENTER = 3,
+    RUB_LAST = 7,
     GROUND = 139,
     WALK_MIN = 46,
     WALK_MAX = 274,
@@ -429,11 +431,13 @@ static void pat_head(uint8_t kind, uint8_t source, bool reward, uint32_t now) {
         pet_care_adjust(0, 0, 0, 1);
         head_pat_reward_at = now;
     }
-    if (reward || !head_pat_remaining(now)) head_pat_started = now;
+    const bool starting = reward || !head_pat_remaining(now);
+    if (starting) head_pat_started = now;
     head_pat_active = true;
     if (kind) {
-        if (reward) rub_index = 2;
-        rub_index = (rub_index + (kind == 1 ? 1 : 7)) % 8;
+        if (starting) rub_index = RUB_CENTER;
+        if (kind == 1 && rub_index < RUB_LAST) rub_index++;
+        if (kind == 2 && rub_index > 0) rub_index--;
     }
     head_pat_kind = kind;
     last_owner_input = last_input = head_pat_last = now;
@@ -1066,7 +1070,8 @@ static void begin_frame(uint32_t now) {
     uint16_t remaining = head_pat_remaining(now);
     if (remaining) {
         next.patting = true;
-        next.pat_kind = head_pat_kind ? 1 : 0;
+        /* Both mirrored poses keep the stroke moving along the same screen axis. */
+        if (head_pat_kind) next.pat_kind = next.direction > 0 ? 1 : 2;
         if (action != PET_SLEEP) next.sprite = sprite_frame(RABBIT_IDLE, 0);
         next.pat_phase = pet_mode_pat_phase();
         if (head_pat_contact[next.pat_phase]) next.sprite = head_pat_touch_pose[next.sprite];
