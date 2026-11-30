@@ -5,27 +5,37 @@ const ballFur = [
   '#65432f', '#755039', '#865c42', '#95694c', '#a57455', '#b17f5e',
   '#be8b68', '#c99874', '#d2a47f', '#d9ad88', '#e2b796', '#e9c3a0'
 ]
+// The ball's circumference is about 80 pixels. One phase is one pixel of travel.
+const ballRollSine = Array.from({ length: 80 }, (_, phase) => Math.round(256 * Math.sin(phase * Math.PI / 40)))
 
-export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0) {
+export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0, rollDistance = 0) {
   const rx = 13 + squash, ry = 12 - squash
-  const edge = rx * rx * ry * ry
-  const rotation = Math.trunc((x - 196) / 5)
+  const radiusProduct = rx * ry
+  const edge = radiusProduct ** 2
+  const phases = ballRollSine.length
+  const phase = (rollDistance % phases + phases) % phases
+  const sin = ballRollSine[phase], cos = ballRollSine[(phase + phases / 4) % phases]
+  const scale = radiusProduct * 256
   for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
-    const distance = dx * dx * ry * ry + dy * dy * rx * rx
+    const sx = dx * ry, sy = dy * rx
+    const distance = sx * sx + sy * sy
     const row = dy + ry
     const column = dx + rx
     const edgeVariation = 63 + (column * 11 + row * 17 + column * row * 5) % 5
     if (distance * 64 > edge * edgeVariation) continue
 
-    // Stagger fine strands over a brighter center and a shaded edge.
-    const fiber = ((column + (row >> 1) + rotation) * 193) ^ ((row >> 1) * 389)
+    // Rotate the material coordinates. The light stays fixed as the ball rolls.
+    const u = Math.round(12 * (cos * sx + sin * sy) / scale)
+    const v = Math.round(12 * (cos * sy - sin * sx) / scale)
+    const strandRow = (v + 12) >> 1
+    const fiber = ((u + 12 + strandRow) * 193) ^ (strandRow * 389)
     const nap = ((fiber ^ (fiber >>> 4) ^ (fiber >>> 7)) & 7) - 3
     const depth = Math.trunc(30 * (edge - distance) / edge)
     let light = 24 + depth - dx * 2 - dy * 2 + nap * 2
-    const seam = rotation + Math.trunc((dy + 2) * (dy + 2) / 36) - 1
-    if (Math.abs(dy) <= 9) {
-      if (dx === seam) light -= row % 4 ? 11 : 6
-      else if (dx === seam - 1) light += 3
+    const seam = Math.trunc((v + 2) * (v + 2) / 36) - 4
+    if (Math.abs(v) <= 9) {
+      if (u === seam) light -= (v + 12) % 4 ? 13 : 8
+      else if (u === seam - 1) light += 3
     }
     const shade = Math.max(0, Math.min(ballFur.length - 1, Math.trunc(light / 6)))
     rect(ctx, ballFur[shade], x + dx, y + squash + dy, 1, 1)

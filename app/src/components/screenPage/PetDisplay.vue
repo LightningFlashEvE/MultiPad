@@ -276,7 +276,7 @@ onMounted(() => {
         display!.fillRect(ballX - 12, stressBall.y + 12, 24, 1)
         display!.fillRect(ballX - 9, stressBall.y + 13, 18, 1)
       }
-      drawStressBall(display!, ballX, stressBall.y + dy, ballPose?.squash)
+      drawStressBall(display!, ballX, stressBall.y + dy, ballPose?.squash, ballX - stressBall.x)
     }
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
       ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined

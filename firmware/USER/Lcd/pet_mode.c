@@ -1328,6 +1328,15 @@ static void paint_fruit(uint8_t *line, uint16_t row, const PetFloorFood *food) {
     }
 }
 
+/* Q8 sine samples at one phase per pixel along the ball's 80-pixel circumference. */
+static const int16_t ball_roll_sine[] = {
+    0, 20, 40, 60, 79, 98, 116, 134, 150, 166, 181, 195, 207, 218, 228, 237,
+    243, 249, 253, 255, 256, 255, 253, 249, 243, 237, 228, 218, 207, 195, 181, 166,
+    150, 134, 116, 98, 79, 60, 40, 20, 0, -20, -40, -60, -79, -98, -116, -134,
+    -150, -166, -181, -195, -207, -218, -228, -237, -243, -249, -253, -255, -256, -255, -253, -249,
+    -243, -237, -228, -218, -207, -195, -181, -166, -150, -134, -116, -98, -79, -60, -40, -20
+};
+
 static void paint_stress_ball(uint8_t *line, uint16_t row) {
     static const uint16_t fur[] = {
         HEX565(0x65432f), HEX565(0x755039), HEX565(0x865c42), HEX565(0x95694c),
@@ -1341,23 +1350,34 @@ static void paint_stress_ball(uint8_t *line, uint16_t row) {
     const int rx = BALL_HALF_WIDTH + frame.ball_squash, ry = BALL_HALF_HEIGHT - frame.ball_squash;
     const int dy = (int)row - BALL_Y - frame.ball_squash - drop_offset(frame.drop);
     if (abs(dy) > ry) return;
-    const int edge = rx * rx * ry * ry;
-    const int rotation = ((int)frame.ball_x - (BALL_HOME_X + BALL_PUSH_TRAVEL / 2)) / 5;
-    const int seam = rotation + (dy + 2) * (dy + 2) / 36 - 1;
+    const int radius_product = rx * ry;
+    const int edge = radius_product * radius_product;
+    const int phases = sizeof(ball_roll_sine) / sizeof(ball_roll_sine[0]);
+    const int phase = (((int)frame.ball_x - BALL_HOME_X) % phases + phases) % phases;
+    const int sin = ball_roll_sine[phase], cos = ball_roll_sine[(phase + phases / 4) % phases];
+    const int scale = radius_product * 256;
+    /* Offset the texture origin so rounding uses nonnegative numerators. */
+    const int bias = 12 * scale + scale / 2;
+    const int sy = dy * rx;
     const int local_row = dy + ry;
     for (int dx = -rx; dx <= rx; dx++) {
-        const int distance = dx * dx * ry * ry + dy * dy * rx * rx;
+        const int sx = dx * ry;
+        const int distance = sx * sx + sy * sy;
         const int column = dx + rx;
         const int edge_variation = 63 + (column * 11 + local_row * 17 + column * local_row * 5) % 5;
         if (distance * 64 > edge * edge_variation) continue;
 
-        const uint32_t fiber = (uint32_t)((column + (local_row >> 1) + rotation) * 193) ^ ((local_row >> 1) * 389);
+        const int u = (12 * (cos * sx + sin * sy) + bias) / scale - 12;
+        const int v = (12 * (cos * sy - sin * sx) + bias) / scale - 12;
+        const int strand_row = (v + 12) >> 1;
+        const uint32_t fiber = (uint32_t)((u + 12 + strand_row) * 193) ^ (strand_row * 389);
         const int nap = (int)((fiber ^ (fiber >> 4) ^ (fiber >> 7)) & 7) - 3;
         const int depth = 30 * (edge - distance) / edge;
         int light = 24 + depth - dx * 2 - dy * 2 + nap * 2;
-        if (abs(dy) <= 9) {
-            if (dx == seam) light -= local_row % 4 ? 11 : 6;
-            else if (dx == seam - 1) light += 3;
+        const int seam = (v + 2) * (v + 2) / 36 - 4;
+        if (abs(v) <= 9) {
+            if (u == seam) light -= (v + 12) % 4 ? 13 : 8;
+            else if (u == seam - 1) light += 3;
         }
         int shade = light / 6;
         const int last_shade = sizeof(fur) / sizeof(fur[0]) - 1;

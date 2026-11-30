@@ -26,6 +26,23 @@ test('ambient light changes within the hour and through midnight', () => {
   assert.equal(scene.sceneDarkness(23, 59), scene.sceneDarkness(0, 0))
 })
 
+test('the ball seam rolls clockwise going right and counterclockwise going left', () => {
+  function ballAt(travel) {
+    const pixels = new Map()
+    scene.drawStressBall({ fillStyle: '', fillRect(x, y) {
+      pixels.set(x + ',' + y, parseInt(this.fillStyle.slice(1, 3), 16))
+    } }, 0, 0, 0, travel)
+    return pixels
+  }
+  const atRest = ballAt(0)
+  const toTheRight = ballAt(20)
+  const toTheLeft = ballAt(-20)
+  assert(atRest.get('-4,-5') < toTheRight.get('-4,-5'))
+  assert(toTheRight.get('5,-4') < atRest.get('5,-4'))
+  assert(toTheLeft.get('-5,4') < atRest.get('-5,4'))
+  assert.deepEqual(ballAt(80), atRest)
+})
+
 test('rabbit pushes the ball, braces against it on the ground, then steps back', () => {
   const { world, state, tick } = preview(100)
   const energy = state.stats.energy
