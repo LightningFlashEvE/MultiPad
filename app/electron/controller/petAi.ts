@@ -5,9 +5,9 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { setInterval as pollInterval, clearInterval as stopPolling } from 'node:timers'
 import { setTimeout as waitFor } from 'node:timers/promises'
 import { z } from 'zod'
-import { actionTiming, createPetMcp, readPetEvents, validActionTiming } from './petMcp'
+import { actionTiming, createPetMcp, rabbitBehaviors, readPetEvents, validActionTiming } from './petMcp'
 import { defaultRabbitPersonality, personalityLimit, tokenPlanModels } from '../../src/utils/petPersonality'
-import { petActionLabels, playableActions, petScenes, petToys, timedPetActions, petMaxDurationSeconds, petRecoveredEnergy,
+import { petActionLabels, petScenes, petToys, timedPetActions, petMaxDurationSeconds, petRecoveredEnergy,
   petHeadGestures, petFruitIds as fruits, petFruitLabels as fruitLabel } from '../../src/utils/petCatalog'
 
 const settingsSchema = z.object({
@@ -25,12 +25,12 @@ const stateSchema = z.object({
   stats: z.object({ satiety: stat, energy: stat, mood: stat, affection: stat }).nullable(),
   scene: z.enum(petScenes).nullable(), bedtime: z.boolean().nullable(),
   headPet: z.object({ remainingMs: z.number().int().min(0).max(1200) }).nullable(),
-  automaticBehaviors: z.array(z.enum(playableActions)),
-  interruptibleBehaviors: z.array(z.enum(playableActions)),
-  reactionBehaviors: z.array(z.enum(playableActions)),
-  planningBehaviors: z.array(z.enum(playableActions))
+  automaticBehaviors: z.array(z.enum(rabbitBehaviors)),
+  interruptibleBehaviors: z.array(z.enum(rabbitBehaviors)),
+  reactionBehaviors: z.array(z.enum(rabbitBehaviors)),
+  planningBehaviors: z.array(z.enum(rabbitBehaviors))
 })
-type RabbitAction = typeof playableActions[number]
+type RabbitBehavior = typeof rabbitBehaviors[number]
 const sequenceCallSchema = z.object({
   type: z.literal('function'),
   function: z.object({ name: z.literal('pet_perform_sequence'), arguments: z.string().max(2048) })
@@ -70,7 +70,7 @@ type OwnerInteraction =
   | { type: 'fruit_queued'; fruit: typeof fruits[number] }
   | { type: 'toy_placed' | 'toy_played'; toy: typeof petToys[number]['id'] }
 interface Reaction { events: OwnerInteraction[]; session: string }
-interface PlannedStep { action: RabbitAction; at: number; session: string; durationSeconds?: number; untilEnergy?: number }
+interface PlannedStep { action: RabbitBehavior; at: number; session: string; durationSeconds?: number; untilEnergy?: number }
 let reaction: Reaction | undefined
 let activeReaction: Reaction | undefined
 let followUp: Reaction | undefined
@@ -104,6 +104,8 @@ function publishActivity() {
 }
 
 function behaviorLabel(name: string): string {
+  if (name === 'play_carrot') return '玩胡萝卜'
+  if (name === 'play_stress_ball') return '玩解压球'
   return petActionLabels[name as keyof typeof petActionLabels] ?? name
 }
 
@@ -211,13 +213,14 @@ const rabbitRole = '你扮演 MultiPad 键盘上的垂耳兔。选择符合性�
   'recentActions 是键盘最近接收的动作。结合性格和场景，从可用动作中换换花样，如散步、梳耳、眺望或看主人。' +
   '心情好、吃饱且精力充足时偶尔蹦跳或跳兔子舞，活跃动作之间留出安静时间。可以继续休息。' +
   '摸头事件中 tap 是轻点，cw 和 ccw 是顺、逆时针揉头。轻点可抬头看主人，揉头可梳耳、舔毛或眨眼。' +
+  '可用时，play_carrot 是玩场上已落地的胡萝卜，play_stress_ball 是推球和抱球。两件都可玩时，可按心情和最近的活动任选一件。' +
   '主人投喂或给玩具时，优先留出时间吃东西或玩。rest 表示保留当前活动。只调用工具，不输出解释。'
 
 const actionTool = 'pet_perform_sequence'
-const automaticStepSchema = z.object({ behavior: z.enum([...playableActions, 'rest']),
+const automaticStepSchema = z.object({ behavior: z.enum([...rabbitBehaviors, 'rest']),
   durationSeconds: z.unknown().optional(), untilEnergy: z.unknown().optional() })
 const decisionStepSchema = z.object({
-  behavior: z.enum([...playableActions, 'rest']), waitMs: z.literal(0).default(0), ...actionTiming
+  behavior: z.enum([...rabbitBehaviors, 'rest']), waitMs: z.literal(0).default(0), ...actionTiming
 }).strict()
 const stepsSchema = z.object({ steps: z.array(z.unknown()).min(1) })
 
@@ -241,7 +244,7 @@ function automaticStep(input: unknown, choices: readonly string[], supportsTimin
     untilEnergy: behavior === 'sleep' && untilEnergy.success ? untilEnergy.data : undefined }
 }
 
-async function decide(provider: Provider, observation: object | string, actions: readonly RabbitAction[],
+async function decide(provider: Provider, observation: object | string, actions: readonly RabbitBehavior[],
   timeoutMs: number, signal: AbortSignal, planning = false, supportsTiming = false) {
   const timeout = AbortSignal.timeout(timeoutMs)
   const requestSignal = AbortSignal.any([signal, timeout])
@@ -348,26 +351,26 @@ async function decide(provider: Provider, observation: object | string, actions:
 
 const readState = async (client: Client) => stateSchema.parse(await callPet(client, 'pet_get_state'))
 
-const livelyActions: RabbitAction[] = ['run', 'jump', 'binky']
-let history: { session: string; actions: RabbitAction[] } | undefined
+const livelyActions: RabbitBehavior[] = ['run', 'jump', 'binky']
+let history: { session: string; actions: RabbitBehavior[] } | undefined
 
-const gestureResponses: Record<typeof petHeadGestures[number], RabbitAction[]> = {
+const gestureResponses: Record<typeof petHeadGestures[number], RabbitBehavior[]> = {
   tap: ['gaze_owner', 'blink'], cw: ['groom_ear', 'blink'], ccw: ['groom_fur', 'blink']
 }
 
-function localDecision(pet: z.infer<typeof stateSchema>, reaction: OwnerInteraction | undefined, recent: RabbitAction[]) {
+function localDecision(pet: z.infer<typeof stateSchema>, reaction: OwnerInteraction | undefined, recent: RabbitBehavior[]) {
   const actions = reaction ? pet.reactionBehaviors : pet.automaticBehaviors
   if (pet.stats && pet.stats.energy <= 25 && actions.includes('sleep')) {
     return pet.generation >= 11 ? { behavior: 'sleep' as const, durationSeconds: petMaxDurationSeconds, untilEnergy: petRecoveredEnergy }
       : { behavior: 'sleep' as const }
   }
-  let candidates: RabbitAction[]
+  let candidates: RabbitBehavior[]
   if (reaction) {
     candidates = reaction.type === 'toy_placed' || reaction.type === 'toy_played' ? ['stand_watch', 'walk', 'blink', 'gaze_owner']
       : reaction.type === 'head_petted' ? (reaction.gesture ? gestureResponses[reaction.gesture] : ['gaze_owner', 'blink', 'groom_ear', 'groom_fur'])
       : ['blink', 'gaze_owner', 'stand_watch']
   } else {
-    candidates = ['daydream', 'groom_fur', 'walk', 'groom_ear', 'blink', 'gaze_owner']
+    candidates = ['daydream', 'groom_fur', 'walk', 'groom_ear', 'blink', 'gaze_owner', 'play_carrot', 'play_stress_ball']
     if (pet.scene === 'garden') candidates.push('stand_watch')
     if (pet.scene === 'nursery') candidates.push('inspect_table', 'stand_watch')
     if (pet.stats && pet.stats.energy >= 65 && pet.stats.satiety >= 55 && pet.stats.mood >= 65 &&
@@ -425,7 +428,7 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
 
       const recent = history && history.session === pet?.session ? history.actions : []
       const last = recent.at(-1)
-      let action: RabbitAction | undefined = scheduled?.action
+      let action: RabbitBehavior | undefined = scheduled?.action
       let durationSeconds = scheduled?.durationSeconds
       let untilEnergy = scheduled?.untilEnergy
       let fallbackReason: string | undefined
@@ -556,7 +559,7 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
       if (!stillEnabled()) return
       if (outcome.confirmation === 'unknown') {
         if (outcome.observedAction === action) {
-          if (kind === 'auto') history = { session: pet.session, actions: [...recent, action].slice(-playableActions.length) }
+          if (kind === 'auto') history = { session: pet.session, actions: [...recent, action].slice(-rabbitBehaviors.length) }
           setStatus({ phase: 'action', message: '已回读键盘，当前动作 · ' + label, lastDecision: label, source: '键盘回读' })
         } else {
           clearIdlePlan()
@@ -569,7 +572,7 @@ async function run(kind: 'auto' | 'connection' | 'blink', scheduled?: PlannedSte
         setStatus({ phase: 'idle', message: outcome.reason ? '已跳过' + label + ' · ' + outcome.reason : '兔子状态已变化，已跳过' + label })
         return
       }
-      if (kind === 'auto') history = { session: pet.session, actions: [...recent, action].slice(-playableActions.length) }
+      if (kind === 'auto') history = { session: pet.session, actions: [...recent, action].slice(-rabbitBehaviors.length) }
       const local = trigger ? '本地回应' : '本地活动'
       const source = fallbackReason === rateLimitMessage ? '模型限流 · ' + local : fallbackReason ? local : undefined
       setStatus({ phase: 'action', lastDecision: label, source,
@@ -655,8 +658,8 @@ export function observePetOwnerCommand(session: string, command: number, value: 
   const fruit = fruits[(command === 2 ? value : item ?? 0) - 1]
   if (fruit) queueInteractions(session, [{ type: 'fruit_queued', fruit }])
   const toy = petToys.find(t => command === 7 && value === t.wireId || command === 12 && item === t.itemId)
-  // The ball reports its key requests even when already deployed.
-  if (toy && payload[29 + payload[16]] === toy.wireId && (command !== 12 || toy.id !== 'stress_ball')) {
+  // Bound ball keys report placements through a separate device event.
+  if (toy && (payload[29 + payload[16]] & toy.wireId) && (command !== 12 || toy.id !== 'stress_ball')) {
     queueInteractions(session, [{ type: 'toy_placed', toy: toy.id }])
   }
   const played = command === 11 && petToys.find(t => t.wireId === value)

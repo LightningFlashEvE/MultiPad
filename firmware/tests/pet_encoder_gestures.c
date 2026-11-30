@@ -601,6 +601,29 @@ static void room_toys_drop_and_recall_independently(void) {
     assert(pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
 }
 
+static void autonomous_toy_selection_is_not_owner_play(void) {
+    assert(pet_mode_control(1, 0) == 0);
+    pet_care_set_scene(PET_GARDEN);
+    pet_care_set_toys(PET_GARDEN, TOY_CARROT);
+    pet_care_adjust(100, 100, 100, 0);
+    assert(pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(33, TOY_STRESS_BALL) != 0);
+    assert(pet_mode_control(33, TOY_CARROT) == 0);
+    assert(pet_mode_active_toy() == TOY_CARROT);
+    const uint8_t affection = pet_care_get()->affection, energy = pet_care_get()->energy;
+    for (unsigned i = 0; i < 9000 && pet_mode_active_toy(); i++) advance(1);
+    assert(!pet_mode_active_toy() && pet_care_get()->energy == energy - 1);
+    assert(pet_care_get()->affection == affection);
+
+    pet_care_set_toys(PET_GARDEN, ROOM_TOYS);
+    assert(pet_mode_control(33, TOY_STRESS_BALL) == 0);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_control(33, TOY_CARROT) != 0);
+    for (unsigned i = 0; i < 11000 && pet_mode_active_toy(); i++) advance(1);
+    assert(!pet_mode_active_toy() && pet_care_get()->energy == energy - 2);
+    assert(pet_care_get()->affection == affection && pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
@@ -691,6 +714,7 @@ int main(void) {
     dropping_the_ball_invites_the_sleeping_rabbit();
     idle_rabbit_revisits_persisted_room_toys();
     room_toys_drop_and_recall_independently();
+    autonomous_toy_selection_is_not_owner_play();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

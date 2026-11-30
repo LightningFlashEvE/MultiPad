@@ -66,7 +66,7 @@ $env:MULTIPAD_PET_MCP_TOKEN = [guid]::NewGuid().ToString('N')
 
 外部 MCP 客户端通过 `pet_perform_sequence` 可以编排 1–6 步，每步包含 `behavior` 和执行前等待的 `waitMs`（0–8000 毫秒）。例如先眨眼再跳可提交 `{"steps":[{"behavior":"blink"},{"behavior":"jump","waitMs":500}]}`。每步重读设备，摸头、断连或需求变化时停止剩余步骤。返回的 `accepted` 仅列出键盘接收的动作。
 
-内置 AI 只编排兔子自身动作。主人投放食物或玩具，键盘处理取食与玩耍；模型能观察这些变化并作出反应。取食、回窝途中和玩玩具时会等待，熟睡时可继续休息或叫醒。道具目录位于 `app/src/utils/petCatalog.ts`，新增玩具需为固件分配稳定的 ID 并实现其互动。
+内置 AI 可以编排兔子的身体动作。第 16 代固件还允许它用 `play_carrot` 或 `play_stress_ball` 选择当前场景已落地的玩具。主人控制投放、收回、投喂和切换场景。玩耍开始前会重新检查场景、玩具位置和兔子的状态。AI 发起的玩耍计为自主活动。取食、回窝途中和玩玩具时会等待，熟睡时可继续休息或叫醒。
 
 ## 内置 AI 的接口
 

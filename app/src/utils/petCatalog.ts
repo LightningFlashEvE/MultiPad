@@ -58,6 +58,8 @@ const petLampLitFlag = 16
 export const petWarehouseGeneration = 13
 export const petBallGeneration = 14
 export const petMultiToyGeneration = 15
+export const petAutonomousToyGeneration = 16
+export const petAutonomousToyCommand = 33
 export const petCarrotToy = 2
 export const petCarrotX = 103
 export const stressBallItem = 11
@@ -140,7 +142,7 @@ export function furniturePositionValid(item: PetFurniture, x: number, y: number)
 }
 
 export function readPetWarehouse(p: Uint8Array, generation: number) {
-  if (generation < petWarehouseGeneration || generation > petMultiToyGeneration || p.length <= petWarehouseBytes) return undefined
+  if (generation < petWarehouseGeneration || generation > petAutonomousToyGeneration || p.length <= petWarehouseBytes) return undefined
   const at = p.length - 1 - petWarehouseBytes
   const word = (offset: number) => p[at + offset] | (p[at + offset + 1] << 8)
   const table = { x: word(0), y: p[at + 2] }
@@ -249,7 +251,8 @@ export function petStateGeneration(p: Uint8Array) {
   const roomEnd = endOfFoods + 10 + 6 * p[endOfFoods + 9]
   const danceSupported = p.length === roomEnd + 3 && (p[roomEnd + 2] === 8 || p[roomEnd + 2] === 9 || p[roomEnd + 2] === 10)
   const revision = p[p.length - 1]
-  const multiToy = revision === petMultiToyGeneration && p.length === roomEnd + 9 + petWarehouseBytes
+  const multiToy = revision >= petMultiToyGeneration && revision <= petAutonomousToyGeneration &&
+    p.length === roomEnd + 9 + petWarehouseBytes
   const ball = multiToy || revision === petBallGeneration && p.length === roomEnd + 7 + petWarehouseBytes
   const ballOffset = roomEnd + (multiToy ? 2 : 0)
   const ballX = ball ? readStressBallX(p, revision)! : 0

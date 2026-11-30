@@ -8,7 +8,7 @@ import SerialConnect from './serialPort'
 import { petCareGuide, petServerInstructions } from './petCareGuide'
 import type { PetRequest } from './screenReadback'
 import { invertPetEnergy, petActions, playableActions, petScenes, petRoomItems, petToyIds, petToyPhases,
-  readStressBallX, readStressBallDrop, petMultiToyGeneration, stressBallToy, petFruitIds as fruits,
+  readStressBallX, readStressBallDrop, petMultiToyGeneration, petAutonomousToyGeneration, petAutonomousToyCommand, stressBallToy, petFruitIds as fruits,
   petItems, toysForScene, petStateGeneration, petFoodStages, petHeadGestures, petDecorations, hutchBounds, timedPetActions, petMaxDurationSeconds, petTimedActionCommand, petLampCommand, petLampGeneration, petLampState, petAutoSleepEnergy, petRecoveredEnergy,
   readPetWarehouse, petWarehouseBytes, petFruitStockMessage, petOutOfStockStatus } from '../../src/utils/petCatalog'
 
@@ -255,7 +255,8 @@ async function result(run: () => Promise<Record<string, unknown>>) {
   }
 }
 
-const behaviors = [...playableActions, ...fruits, ...petScenes, 'place_carrot', 'play_carrot', 'place_stress_ball', 'play_stress_ball', 'visit_hutch'] as const
+export const rabbitBehaviors = [...playableActions, 'play_carrot', 'play_stress_ball'] as const
+const behaviors = [...rabbitBehaviors, ...fruits, ...petScenes, 'place_carrot', 'place_stress_ball', 'visit_hutch'] as const
 export const actionTiming = {
   durationSeconds: z.number().int().min(1).max(petMaxDurationSeconds).optional(),
   untilEnergy: z.number().int().min(40).max(90).optional()
@@ -265,7 +266,7 @@ export function validActionTiming(behavior: string, durationSeconds?: number, un
     (untilEnergy === undefined || behavior === 'sleep' && durationSeconds !== undefined)
 }
 const rabbitStep = z.object({
-  behavior: z.enum(playableActions),
+  behavior: z.enum(rabbitBehaviors),
   waitMs: z.number().int().min(0).max(8000).default(0).describe('执行此步之前等待的毫秒数'),
   ...actionTiming
 }).strict()
@@ -274,30 +275,35 @@ const planSteps = z.array(rabbitStep.extend({ behavior: z.enum(behaviors) })).mi
 
 const interruptibleActions = new Set(['daydream', 'gaze_owner', 'groom_fur', 'groom_ear', 'stand_watch'])
 
-function automaticBehaviors(s: Awaited<ReturnType<typeof command>>, rabbitOnly = false, interrupt = false) {
+function automaticBehaviors(s: Awaited<ReturnType<typeof command>>, {
+  rabbitOnly = false, interrupt = false, planning = false
+} = {}) {
   if (!s.active || s.headPet?.remainingMs || s.fruit || s.foods?.some(f => f.stage === 'eating')) return []
   const a = s.availableNow, stats = s.stats
   if ((s.activeDecoration || s.activeToy) && !(s.bedtime && s.action === 'sleep')) return []
   const canEat = !!stats && stats.satiety < 90
   const canSleep = !!stats && stats.energy <= (s.generation >= 11 ? petAutoSleepEnergy : 75)
   const canPlay = !!stats && stats.mood < 90 && stats.energy > 15
+  const canPlayWithPlacedToys = rabbitOnly
+    ? s.generation >= petAutonomousToyGeneration && !!stats && stats.energy > petAutoSleepEnergy && stats.satiety > 25
+    : canPlay
   const placed = s.scene && s.placedToys?.[s.scene]
   if (canEat && (s.foods?.length || s.queuedFruit)) return []
   if (rabbitOnly) {
     if (s.action === 'sleep') return stats && stats.energy >= (s.generation >= 11 ? petRecoveredEnergy : 95) && !s.timedRemainingSeconds && a.actions.includes('idle') ? ['idle'] : []
     const toyPending = s.scene && (s.awaitingPlay?.[s.scene] || (placed?.length && s.toyDropProgress !== null && s.toyDropProgress < 100))
-    if (s.bedtime || toyPending || (s.action !== 'idle' && s.action !== 'walk' &&
+    if (s.bedtime || (!planning && toyPending) || (s.action !== 'idle' && s.action !== 'walk' &&
         !(interrupt && s.action && interruptibleActions.has(s.action)))) return []
   }
-  return (rabbitOnly ? playableActions : behaviors).filter(b => {
+  return (rabbitOnly ? rabbitBehaviors : behaviors).filter(b => {
     if (s.bedtime && s.action === 'sleep') return b === 'idle' && (stats?.energy ?? 0) >= (s.generation >= 11 ? petRecoveredEnergy : 95) && !s.timedRemainingSeconds
     const snack = fruits.findIndex(f => f === b)
     if (snack >= 0) return canEat && a.feed && !s.foods?.length && !s.queuedFruit &&
       (!s.warehouse || s.warehouse.snacks[snack] > 0)
     if (b === 'place_carrot') return canPlay && a.placeToys.includes('carrot_toy') && s.scene && !placed?.includes('carrot_toy')
-    if (b === 'play_carrot') return canPlay && a.interactToys.includes('carrot_toy')
+    if (b === 'play_carrot') return canPlayWithPlacedToys && a.interactToys.includes('carrot_toy')
     if (b === 'place_stress_ball') return canPlay && a.placeToys.includes('stress_ball') && s.scene && !placed?.includes('stress_ball')
-    if (b === 'play_stress_ball') return canPlay && a.interactToys.includes('stress_ball')
+    if (b === 'play_stress_ball') return canPlayWithPlacedToys && a.interactToys.includes('stress_ball')
     if (b === 'visit_hutch') return canSleep && a.visitDecorations.length > 0
     if (b === 'garden' || b === 'nursery') return s.scene !== b && a.scenes.includes(b)
     if (rabbitOnly) {
@@ -330,9 +336,9 @@ let planRunning = false
 export function createPetMcp(enabled: () => boolean = () => true,
   onStepAccepted?: (behavior: typeof behaviors[number], index: number, total: number) => void, scope: 'keyboard' | 'rabbit' = 'keyboard') {
   const rabbitOnly = scope === 'rabbit'
-  const server = new McpServer({ name: 'multipad-pet', version: '1.4.0' }, { instructions: rabbitOnly ? '读取键盘状态和事件，只编排兔子自身的动作。' : petServerInstructions })
+  const server = new McpServer({ name: 'multipad-pet', version: '1.4.0' }, { instructions: rabbitOnly ? '读取键盘状态和事件，编排兔子的动作或玩当前场景里已落地的玩具。' : petServerInstructions })
   server.registerTool('pet_perform_sequence', {
-    description: rabbitOnly ? '编排 1–6 步兔子自身动作。每步先等待 waitMs 毫秒，再按键盘实况确认能否执行。' : '按顺序安排 1–6 步身体动作、投喂（水果名）、场景、玩具或回窝。waitMs 是每步发出前的等待。每步读取真机，需求已满足、被摸头、设备忙或会话改变即停止。accepted 是已接收的步骤，实际完成看事件。',
+    description: rabbitOnly ? '编排 1–6 步兔子的动作或玩已落地的玩具。每步先等待 waitMs 毫秒，再按键盘实况确认能否执行。' : '按顺序安排 1–6 步身体动作、投喂（水果名）、场景、玩具或回窝。waitMs 是每步发出前的等待。每步读取真机，需求已满足、被摸头、设备忙或会话改变即停止。accepted 是已接收的步骤，实际完成看事件。',
     inputSchema: { steps: rabbitOnly ? rabbitSteps : planSteps, session: z.string().optional().describe('使用这次观察到的设备会话'),
       interrupt: z.boolean().optional() }
   }, ({steps, session, interrupt}, extra) => result(async () => {
@@ -348,9 +354,10 @@ export function createPetMcp(enabled: () => boolean = () => true,
         if (!enabled() || extra.signal.aborted) return { accepted, stoppedBefore: step.behavior }
         state = await command(commands.state)
         if (!enabled() || extra.signal.aborted || state.session !== expected ||
-            !automaticBehaviors(state, rabbitOnly, rabbitOnly && interrupt).includes(step.behavior))
+            !automaticBehaviors(state, { rabbitOnly, interrupt: rabbitOnly && interrupt }).includes(step.behavior))
           return { accepted, stoppedBefore: step.behavior, state }
-        const [opcode, value] = behaviorCommand(step.behavior, step.durationSeconds, step.untilEnergy)
+        const [requested, value] = behaviorCommand(step.behavior, step.durationSeconds, step.untilEnergy)
+        const opcode = rabbitOnly && requested === commands.interactToy ? petAutonomousToyCommand : requested
         try {
           state = await command(opcode, value, expected)
         } catch (error) {
@@ -359,8 +366,10 @@ export function createPetMcp(enabled: () => boolean = () => true,
             // A lost reply can follow a successful write. Only read back from the original session.
             const observed = enabled() && !extra.signal.aborted && expected
               ? await command(commands.state, 0, expected).catch(() => undefined) : undefined
-            const observedAction = observed?.active && observed.session === expected && state.action !== step.behavior &&
-              observed.action === step.behavior ? observed.action : undefined
+            const toy = step.behavior === 'play_carrot' ? 'carrot_toy' : step.behavior === 'play_stress_ball' ? 'stress_ball' : undefined
+            const observedAction = observed?.active && observed.session === expected &&
+              (toy ? state.activeToy !== toy && observed.activeToy === toy
+                : state.action !== step.behavior && observed.action === step.behavior) ? step.behavior : undefined
             return { accepted, attempted: step.behavior, confirmation: 'unknown', observedAction, reason }
           }
           return { accepted, stoppedBefore: step.behavior, reason }
@@ -377,17 +386,18 @@ export function createPetMcp(enabled: () => boolean = () => true,
     annotations: { readOnlyHint: true }
   }, () => result(async () => {
     const state = await command(commands.state)
-    const allowedNow = rabbitOnly ? { actions: state.availableNow.actions, careNote: state.availableNow.careNote } : state.availableNow
-    const snapshot = { ...state, availableNow: allowedNow, automaticBehaviors: automaticBehaviors(state, rabbitOnly) }
+    const allowedNow = rabbitOnly ? { actions: state.availableNow.actions, interactToys: state.availableNow.interactToys,
+      careNote: state.availableNow.careNote } : state.availableNow
+    const snapshot = { ...state, availableNow: allowedNow, automaticBehaviors: automaticBehaviors(state, { rabbitOnly }) }
     if (!rabbitOnly) return snapshot
     const future = state.bedtime || state.action === 'sleep' ? state : {
       ...state, action: 'idle' as const, headPet: null, fruit: null, foods: null, queuedFruit: 0,
-      activeToy: null, activeDecoration: null, awaitingPlay: null, toyDropProgress: 100, toyDropById: null
+      activeToy: null, activeDecoration: null
     }
     return { ...snapshot, foodPending: Boolean(state.fruit || state.queuedFruit || state.foods?.length),
-      interruptibleBehaviors: automaticBehaviors(state, true, true),
-      reactionBehaviors: automaticBehaviors({ ...state, headPet: null }, true, true),
-      planningBehaviors: automaticBehaviors({ ...future, availableNow: availableNow(future) }, true) }
+      interruptibleBehaviors: automaticBehaviors(state, { rabbitOnly, interrupt: true }),
+      reactionBehaviors: automaticBehaviors({ ...state, headPet: null }, { rabbitOnly, interrupt: true }),
+      planningBehaviors: automaticBehaviors({ ...future, availableNow: availableNow(future) }, { rabbitOnly, planning: true }) }
   }))
 
   server.registerTool('pet_get_events', {

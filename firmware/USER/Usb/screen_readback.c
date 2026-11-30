@@ -29,6 +29,7 @@ enum {
     STATUS_INVALID,
     STATUS_BUSY,
     PET_MULTI_TOY_GENERATION = 15,
+    PET_AUTONOMOUS_TOY_GENERATION = 16,
     PERFORMANCE_TIMEOUT_MS = 7000,
 };
 
@@ -43,7 +44,7 @@ static bool pixels_dirty;
 static uint32_t generation;
 static uint8_t wire_toys(uint8_t scene, uint32_t pet_generation) {
     const uint8_t placed = pet_care_get()->placed[scene];
-    if (pet_generation == PET_MULTI_TOY_GENERATION) return placed;
+    if (pet_generation >= PET_MULTI_TOY_GENERATION) return placed;
     if (pet_generation >= 14 && (placed & TOY_STRESS_BALL)) return TOY_STRESS_BALL;
     return placed & TOY_CARROT;
 }
@@ -283,8 +284,8 @@ void screen_readback_poll(void) {
         }
     } else if (screen == PET_STATE || screen == PET_CONTROL) {
         const uint8_t command = (uint8_t)offset, value = (uint8_t)(offset >> 8);
-        const bool known_generation = requested_generation <= PET_MULTI_TOY_GENERATION;
-        const bool multi_toy = requested_generation == PET_MULTI_TOY_GENERATION;
+        const bool known_generation = requested_generation <= PET_AUTONOMOUS_TOY_GENERATION;
+        const bool multi_toy = requested_generation >= PET_MULTI_TOY_GENERATION && known_generation;
         const bool warehouse_supported = requested_generation >= 13 && known_generation;
         const bool decor_supported = requested_generation >= 4 && known_generation;
         const bool move_hutch = screen == PET_CONTROL && decor_supported && command == 14;
@@ -298,6 +299,7 @@ void screen_readback_poll(void) {
                 else if (move_hutch) status = pet_mode_move_hutch((offset >> 8) & 511, offset >> 17);
                 else if (move_furniture) status = pet_mode_move_furniture(command - 29, (offset >> 8) & 511, offset >> 17);
                 else if (command >= 29 && command <= 32 && !warehouse_supported) status = STATUS_INVALID;
+                else if (command == 33 && requested_generation != PET_AUTONOMOUS_TOY_GENERATION) status = STATUS_INVALID;
                 else if (command == 28 && requested_generation < 12) status = STATUS_INVALID;
                 else if (command >= 23 && command <= 26 && (requested_generation < 10 || !known_generation)) status = STATUS_INVALID;
                 else if (!decor_supported && (command == 14 || command == 15)) status = STATUS_INVALID;

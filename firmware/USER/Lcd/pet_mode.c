@@ -646,7 +646,7 @@ void pet_mode_adjust_scene(int8_t direction_step, bool change_season) {
 
 uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
     if (opcode == 31) return active && pet_care_buy_snacks(value) ? OK : INVALID;
-    enum { MODE = 1, FEED, PLAY, HOUR, SEASON, SCENE, DEPLOY_TOY, BIND_KEY, FOLLOW_CLOCK, PLAY_TOY = 11, TRIGGER_KEY, PLACE_TOY, VISIT_HUTCH = 15, CLOCK_BASE = 16, PAT_HEAD = 22, SET_SATIETY, SET_ENERGY, SET_MOOD, SET_AFFECTION, SET_PENDANT_LAMP = 28, TOGGLE_PENDANT_LAMP = 32 };
+    enum { MODE = 1, FEED, PLAY, HOUR, SEASON, SCENE, DEPLOY_TOY, BIND_KEY, FOLLOW_CLOCK, PLAY_TOY = 11, TRIGGER_KEY, PLACE_TOY, VISIT_HUTCH = 15, CLOCK_BASE = 16, PAT_HEAD = 22, SET_SATIETY, SET_ENERGY, SET_MOOD, SET_AFFECTION, SET_PENDANT_LAMP = 28, TOGGLE_PENDANT_LAMP = 32, AUTO_PLAY_TOY };
     const uint32_t now = HAL_GetTick();
     if (opcode == MODE && value <= 1) {
         set_mode(value != 0, SOURCE_MCP, now);
@@ -732,14 +732,26 @@ uint8_t pet_mode_control(uint8_t opcode, uint8_t value) {
         case DEPLOY_TOY:
         case PLACE_TOY:
             return deploy_toy(value, opcode == PLACE_TOY, SOURCE_MCP, now);
+        case AUTO_PLAY_TOY:
         case PLAY_TOY: {
             const PetToy *toy = find_toy(value);
-            if (!toy || !is_room_toy(value) || !(pet_care_get()->placed[pet_care_get()->scene] & value)) return INVALID;
+            const PetCare *care = pet_care_get();
+            PetFloor *floor = current_floor();
+            if (!toy || !is_room_toy(value) || !(care->placed[care->scene] & value)) return INVALID;
+            if (opcode == AUTO_PLAY_TOY) {
+                const bool can_pause = action == PET_IDLE || action == PET_WALK || action == PET_DAYDREAM ||
+                    action == PET_GAZE_OWNER || action == PET_GROOM_FUR || action == PET_GROOM_EAR || action == PET_STAND_WATCH;
+                if (!can_pause || active_toy || fruit || (floor->count && wants_food()) || head_pat_remaining(now) ||
+                    (floor->toy_falling & value) || floor->awaiting_play || care->energy <= AUTO_SLEEP_ENERGY || care->satiety <= 25)
+                    return BUSY;
+                start_toy(toy, false, SOURCE_AUTOMATIC, now);
+                return OK;
+            }
             if (value == TOY_STRESS_BALL) {
                 request_ball_play(SOURCE_MCP, now);
                 return OK;
             }
-            if ((current_floor()->toy_falling & value) || (current_floor()->count && wants_food()) || active_toy) return BUSY;
+            if ((floor->toy_falling & value) || (floor->count && wants_food()) || active_toy) return BUSY;
             start_toy(toy, false, SOURCE_MCP, now);
             last_owner_input = now;
             return OK;
