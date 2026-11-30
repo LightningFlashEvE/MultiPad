@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { drawCarrotToy, drawStressBall, drawGarden, drawPetEffects, drawNursery, drawNurseryHutch, drawNurseryTable, drawNurseryLight, drawPendantLamp, drawSceneClock, tintNursery, type PetAction } from './petScene'
+import { drawCarrotToy, drawStressBall, drawGarden, drawPetEffects, drawNursery, drawNurseryHutch, drawNurseryTable, drawPendantLamp, drawSceneClock, type PetAction } from './petScene'
+import { drawNurseryLighting } from './petLighting'
 import { bitePosition, drawRabbit, drawRabbitHeadPat, rabbitAtlasUrl } from './petAnimation'
 import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
@@ -106,16 +107,22 @@ onMounted(() => {
   background.height = 172
   const context = background.getContext('2d')
   if (!display || !context) return
+  const lightingLayer = document.createElement('canvas')
+  lightingLayer.width = background.width
+  lightingLayer.height = background.height
+  const lightingContext = lightingLayer.getContext('2d')!
   const hutch = document.createElement('canvas')
   hutch.width = 81
   hutch.height = 74
   const hutchContext = hutch.getContext('2d')!
   hutchContext.translate(-205, -73)
+  drawNurseryHutch(hutchContext)
   const table = document.createElement('canvas')
   table.width = 76
   table.height = 61
   const tableContext = table.getContext('2d')!
   tableContext.translate(-7, -66)
+  drawNurseryTable(tableContext)
   const items = new Image()
   items.src = itemsUrl
   display.imageSmoothingEnabled = false
@@ -123,7 +130,8 @@ onMounted(() => {
   const atlas = new Image()
   atlas.src = rabbitAtlasUrl
   let lastScene = -1
-  let lastLighting = -1
+  let lastClock = -1
+  let lastLighting = ''
   const actionClock = createPetActionClock()
   let lastSample: PetState | undefined
   let lastFoods: PetState['foods']
@@ -162,29 +170,28 @@ onMounted(() => {
     const minute = props.state.minute ?? 0
     const lampInstalled = nursery && props.state.pendantLamp === true
     const lampLit = lampInstalled && (props.state.pendantLampLit ?? petLampIsLit(hour))
-    const lighting = ((season * 24 + hour) * 60 + minute) * 4 + Number(lampInstalled) * 2 + Number(lampLit)
-    if (lastScene !== scene || lastLighting !== lighting) {
-      if (nursery) {
-        drawNursery(context!, hour, minute)
-        hutchContext.clearRect(205, 73, hutch.width, hutch.height)
-        drawNurseryHutch(hutchContext)
-        tableContext.clearRect(7, 66, table.width, table.height)
-        drawNurseryTable(tableContext)
-        drawNurseryLight(context!, hour, minute, season, lampLit)
-        hutchContext.save()
-        hutchContext.globalCompositeOperation = 'source-atop'
-        tintNursery(hutchContext, hour, minute, season, lampLit)
-        hutchContext.restore()
-        tableContext.save()
-        tableContext.globalCompositeOperation = 'source-atop'
-        tintNursery(tableContext, hour, minute, season, lampLit)
-        tableContext.restore()
-      } else drawGarden(context!, hour, minute)
+    const clock = hour * 60 + minute
+    if (lastScene !== scene || lastClock !== clock) {
+      if (nursery) drawNursery(context!, hour, minute)
+      else drawGarden(context!, hour, minute)
       lastScene = scene
-      lastLighting = lighting
+      lastClock = clock
     }
     const fixedDecoration = !!props.state.hutchPosition
     const home = location(petFurniture[0])
+    const tablePosition = location(petFurniture[1])
+    const lampPosition = location(petFurniture[2])
+    const deployed = deployedToys?.[scene] ?? (nursery ? 1 : 0)
+    const showHutch = nursery && (fixedDecoration || deployed === 1)
+    if (nursery) {
+      const lamp = lampLit ? lampPosition : undefined
+      const lighting = [clock, season, lamp?.x, lamp?.y, tablePosition.x, tablePosition.y,
+        showHutch ? home.x : undefined, showHutch ? home.y : undefined].join('/')
+      if (lastLighting !== lighting) {
+        drawNurseryLighting(lightingContext, { hour, minute, season, lamp, table: tablePosition, hutch: showHutch ? home : undefined })
+        lastLighting = lighting
+      }
+    }
     const inHutch = nursery && activeToy === 1
     const resting = inHutch && toyPhase === 2
     const stateAction = petActions[action] ?? 'idle'
@@ -239,17 +246,7 @@ onMounted(() => {
       rabbitY -= animated.lift
     }
     display!.drawImage(background, 0, 0)
-    if (nursery) {
-      const place = location(petFurniture[1])
-      display!.drawImage(table, place.x - 91, place.y - 50)
-      if (lampInstalled) {
-        const lamp = location(petFurniture[2])
-        display!.save()
-        display!.translate(lamp.x - 222, lamp.y)
-        drawPendantLamp(display!, lampLit)
-        display!.restore()
-      }
-    }
+    if (nursery) display!.drawImage(table, tablePosition.x - 91, tablePosition.y - 50)
     if (!nursery) {
       display!.fillStyle = seasonTints[season] ?? seasonTints[0]
       display!.fillRect(0, 0, 320, 172)
@@ -265,10 +262,9 @@ onMounted(() => {
       nurseryShadowRadii.forEach((radius, row) =>
         display!.fillRect(Math.round(x) - radius, shadowY - 1 + row, radius * 2, 1))
     }
-    const deployed = deployedToys?.[scene] ?? (nursery ? 1 : 0)
     const dropOffset = (progress: number) => -Math.round(146 * (1 - Math.min(1, progress / 100 + (now - sampleAt) / 650)))
     const dy = dropOffset(toyDrop ?? 100)
-    if (nursery && (fixedDecoration || deployed === 1))
+    if (showHutch)
       display!.drawImage(hutch, home.x - 41, home.y - 69 + (fixedDecoration ? 0 : dy))
     if (deployed & petCarrotToy) {
       display!.save()
@@ -305,6 +301,13 @@ onMounted(() => {
     if (eating && items.complete && items.naturalWidth) {
       const bite = pose === undefined ? undefined : bitePosition(Math.round(x), rabbitY, direction, pose)
       drawFood(eating.id, bite?.x ?? eating.x, bite?.y ?? eating.y)
+    }
+    if (nursery) display!.drawImage(lightingLayer, 0, 0)
+    if (lampInstalled) {
+      display!.save()
+      display!.translate(lampPosition.x - 222, lampPosition.y)
+      drawPendantLamp(display!, lampLit)
+      display!.restore()
     }
     display!.save()
     display!.translate(0, rabbitY - (resting ? 142 : 139))

@@ -15,6 +15,8 @@ vm.runInNewContext(compile('../src/utils/petCatalog.ts'), { exports: catalog })
 const outputText = compile('../src/components/screenPage/petItemPreview.ts')
 const scene = {}
 vm.runInNewContext(compile('../src/components/screenPage/petScene.ts'), { exports: scene })
+const lighting = {}
+vm.runInNewContext(compile('../src/components/screenPage/petLighting.ts'), { exports: lighting, require: () => scene })
 const headPat = {}
 vm.runInNewContext(compile('../src/components/screenPage/petHeadPat.ts'), { exports: headPat })
 
@@ -24,6 +26,28 @@ test('ambient light changes within the hour and through midnight', () => {
   assert(scene.sceneDarkness(18, 30) > scene.sceneDarkness(18, 0))
   assert(scene.sceneDarkness(18, 30) < scene.sceneDarkness(22, 0))
   assert.equal(scene.sceneDarkness(23, 59), scene.sceneDarkness(0, 0))
+})
+
+test('the pendant lights locally and the bed interrupts rays across its opening', () => {
+  const room = { hour: 23, minute: 0, season: 0, table: {x:98, y:116}, lamp: {x:222, y:0} }
+  const light = (x, y, config = room) => lighting.nurseryLightAt(config, x, y).pendant
+  assert(light(222, 80) > 10)
+  assert.equal(light(10, 80), 0)
+  assert.equal(light(222, 80, {...room, lamp:{x:78, y:0}}), 0)
+  assert.equal(light(124, 28, {...room, lamp:{x:124, y:0}}), 0)
+  const withBed = {...room, hutch:{x:246, y:142}}
+  assert(light(250, 154) > 0)
+  assert.equal(light(250, 154, withBed), 0)
+  assert(Array.from({length:70}, (_, i) => 178 + i).some(x => light(x, 154, withBed) > 0 && light(x, 154, withBed) < light(x, 154)))
+})
+
+test('the window projects a daylight patch that changes direction with time', () => {
+  const room = { hour: 9, minute: 0, season: 0, table:{x:98, y:116} }
+  const morning = (x) => lighting.nurseryLightAt(room, x, 150).window
+  const evening = (x) => lighting.nurseryLightAt({...room, hour:16}, x, 150).window
+  assert(morning(193) > morning(106))
+  assert(evening(106) > evening(193))
+  assert.equal(lighting.nurseryLightAt({...room, hour:23}, 193, 150).window, 0)
 })
 
 test('the ball seam rolls clockwise going right and counterclockwise going left', () => {

@@ -262,16 +262,25 @@ static void ambient_light_uses_manual_time_and_synced_minutes(void) {
     assert(lcd[150][10] > night_garden);
 }
 
-static void pendant_lamp_brightens_only_the_room_at_night(void) {
+static void pendant_lamp_lights_locally_and_furniture_casts_a_shadow(void) {
     assert(pet_mode_control(6, 1) == 0);
     assert(pet_mode_control(4, 20) == 0);
     advance(150);
-    const uint16_t dark_wall = lcd[45][10], night_window = lcd[28][124];
+    const uint16_t far_wall = lcd[65][10], near_wall = lcd[65][222], night_window = lcd[28][124];
     assert(pet_mode_control(28, 2) == 3);
     assert(pet_mode_control(28, 1) == 0);
     advance(150);
     const uint16_t lit_bulb = lcd[31][222];
-    assert(lcd[45][10] > dark_wall && lcd[28][124] == night_window);
+    assert(lcd[65][222] > near_wall && lcd[65][10] == far_wall && lcd[28][124] == night_window);
+    const uint16_t shaded_floor = lcd[154][250];
+    assert(pet_mode_move_hutch(65, 142) == 0);
+    advance(150);
+    assert(lcd[154][250] > shaded_floor);
+    assert(pet_mode_move_hutch(246, 142) == 0);
+    assert(pet_mode_move_furniture(PET_LAMP, 78, 0) == 0);
+    advance(150);
+    assert(lcd[65][222] == near_wall && lcd[65][78] > near_wall);
+    assert(pet_mode_move_furniture(PET_LAMP, 222, 0) == 0);
 
     assert(pet_mode_control(4, 6) == 0);
     advance(150);
@@ -630,7 +639,7 @@ int main(void) {
     concurrent_activities();
     table_and_food_positions();
     dance_and_window();
-    pendant_lamp_brightens_only_the_room_at_night();
+    pendant_lamp_lights_locally_and_furniture_casts_a_shadow();
     lamp_manual_override_expires_at_clock_boundaries();
     ambient_light_uses_manual_time_and_synced_minutes();
     assert(pet_mode_control(6, 1) == 0);

@@ -389,31 +389,6 @@ export function drawSceneClock(ctx: CanvasRenderingContext2D, hour: number, minu
   rect(ctx, color, 31, 18, 2, 2)
 }
 
-export function tintNursery(ctx: CanvasRenderingContext2D, hour: number, minute: number, season: number, lampLit = false) {
-  const seasonal = ['', '#ffdb82', '#dd975e', '#b6d7f1'][season]
-  if (seasonal) rect(ctx, seasonal + '20', 0, 0, 320, 172)
-  if (lampLit) rect(ctx, '#ffdb9a20', 0, 0, 320, 172)
-  else shadeScene(ctx, '#3f486a', sceneDarkness(hour, minute))
-}
-
-// Apply the same time and season lighting as the keyboard, leaving the window frame intact.
-export function drawNurseryLight(ctx: CanvasRenderingContext2D, hour: number, minute: number, season: number, lampLit: boolean) {
-  if (!lampLit) { tintNursery(ctx, hour, minute, season); return }
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(0, 0, 320, 172)
-  ctx.rect(96, 17, 88, 54)
-  ctx.clip('evenodd')
-  tintNursery(ctx, hour, minute, season, true)
-  ctx.restore()
-  ctx.save()
-  ctx.beginPath()
-  ctx.rect(96, 17, 88, 54)
-  ctx.clip()
-  tintNursery(ctx, hour, minute, season)
-  ctx.restore()
-}
-
 export function drawPendantLamp(ctx: CanvasRenderingContext2D, lit: boolean) {
   rect(ctx, '#86654c', 217, 0, 10, 3)
   rect(ctx, '#86654c', 221, 3, 2, 13)

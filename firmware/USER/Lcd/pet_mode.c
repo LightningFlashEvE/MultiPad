@@ -1048,14 +1048,84 @@ static uint16_t blend(uint16_t from, uint16_t to, uint8_t part, uint8_t total) {
 
 static uint8_t ambient_darkness;
 
-static uint16_t nursery_tint(uint16_t color, bool lamp_lit) {
-    static const uint16_t seasons[] = {0, HEX565(0xffdb82), HEX565(0xdd975e), HEX565(0xb6d7f1)};
-    if (season) color = blend(color, seasons[season], 1, 8);
-    if (lamp_lit) return blend(color, HEX565(0xffdb9a), 1, 8);
-    return ambient_darkness ? blend(color, HEX565(0x3f486a), ambient_darkness, 100) : color;
+enum { LIGHT_STEP = 4, LIGHT_LEVELS = 15 };
+typedef struct { int16_t x, y, width, floor; } LightBlocker;
+typedef struct { uint16_t keep, red, green, blue; } LightTint;
+static uint8_t nursery_levels[LCD_HEIGHT / LIGHT_STEP][LCD_WIDTH / LIGHT_STEP];
+static LightTint nursery_tints[256];
+
+static int light_limit(int value, int ceiling) {
+    return value < 0 ? 0 : value > ceiling ? ceiling : value;
 }
 
-static uint16_t nursery_light(uint16_t color) { return nursery_tint(color, frame.lamp_lit); }
+static void add_light_tint(LightTint *tint, uint16_t color, unsigned weight) {
+    const unsigned keep = 32 - weight;
+    tint->keep = tint->keep * keep >> 5;
+    tint->red = (tint->red * keep >> 5) + (color >> 11) * weight * 8;
+    tint->green = (tint->green * keep >> 5) + ((color >> 5) & 63) * weight * 8;
+    tint->blue = (tint->blue * keep >> 5) + (color & 31) * weight * 8;
+}
+
+/* Sample the width of each light source at three points. Test floor rays against
+ * the tabletop and bed hood in the same projection used to draw the scene. */
+static int visible_light_rays(const LightBlocker blockers[2], int x, int y, int light_y, int tilt, bool pendant) {
+    int visible = 3;
+    for (int ray = -1; ray <= 1; ray++) {
+        const int source_x = frame.lamp_x + ray * 6;
+        for (unsigned i = 0; i < 2; i++) {
+            const LightBlocker *block = &blockers[i];
+            if (y < block->floor || block->y <= light_y) continue;
+            const int cross = pendant ? source_x + (x - source_x) * (block->y - light_y) / (y - light_y)
+                : x + ray * 7 - (y - block->y) * tilt / 64;
+            if (abs(cross - block->x) <= block->width) {
+                visible--;
+                break;
+            }
+        }
+    }
+    return visible;
+}
+
+static void update_nursery_lighting(void) {
+    static const uint16_t seasons[] = {0, HEX565(0xffdb82), HEX565(0xdd975e), HEX565(0xb6d7f1)};
+    const int darkness = 2 + ambient_darkness * 18 / 56;
+    for (unsigned i = 0; i < 256; i++) {
+        const int window = i >> 4, lamp = i & 15;
+        LightTint tint = {.keep = 256};
+        if (season) add_light_tint(&tint, seasons[season], 4);
+        add_light_tint(&tint, HEX565(0x3f486a), darkness * light_limit(LIGHT_LEVELS - window - lamp, LIGHT_LEVELS) / LIGHT_LEVELS);
+        add_light_tint(&tint, HEX565(0xffefd1), window * 6 / LIGHT_LEVELS);
+        add_light_tint(&tint, HEX565(0xffcf8b), lamp * 8 / LIGHT_LEVELS);
+        nursery_tints[i] = tint;
+    }
+
+    const int time = hour * 60 + minute;
+    const int dawn = (time - 360) / 8, dusk = (1140 - time) / 8;
+    const int sun = light_limit(dawn < dusk ? dawn : dusk, 12), tilt = (750 - time) / 8;
+    const int lamp_y = frame.lamp_y + 31;
+    const LightBlocker blockers[] = {
+        {frame.table_x - 53, frame.table_y - 23, 35, frame.table_y + 7 < 116 ? 116 : frame.table_y + 7},
+        {frame.hutch_x, frame.hutch_y - 31, 25, frame.hutch_y < 116 ? 116 : frame.hutch_y}
+    };
+    for (int y = 2; y < LCD_HEIGHT; y += LIGHT_STEP) {
+        const int depth = y - 64, down = y - lamp_y;
+        const int center = 140 + depth * tilt / 64, width = 34 + depth / 7;
+        const int cone = 17 + down * 3 / 4;
+        for (int x = 2; x < LCD_WIDTH; x += LIGHT_STEP) {
+            int window = depth <= 0 ? 0 : sun * light_limit(width - abs(x - center), light_limit(depth, 15)) / 15;
+            int lamp = 0;
+            if (frame.lamp_lit) {
+                const int offset = abs(x - frame.lamp_x);
+                const int halo = 8 - (offset + abs(down) * 2) / 3;
+                const int beam = down < 0 ? 0 : (LIGHT_LEVELS - down / 23) * light_limit(cone - offset, 28) / 28;
+                lamp = beam > halo ? beam : halo;
+                if (lamp && y >= 116) lamp = lamp * visible_light_rays(blockers, x, y, lamp_y, 0, true) / 3;
+            }
+            if (window && y >= 116) window = window * visible_light_rays(blockers, x, y, 64, tilt, false) / 3;
+            nursery_levels[y / LIGHT_STEP][x / LIGHT_STEP] = (window << 4) | lamp;
+        }
+    }
+}
 
 static int window_cx, window_cy;
 static bool window_night;
@@ -1064,18 +1134,18 @@ static void update_palette(void) {
     ambient_darkness = (scene_darkness_by_hour[hour] * (60 - minute) +
                         scene_darkness_by_hour[(hour + 1) % 24] * minute) / 60;
     if (pet_care_get()->scene == PET_NURSERY) {
-        for (unsigned i = 0; i < sizeof(pet_palette) / sizeof(pet_palette[0]); i++)
-            nursery_palette[i] = nursery_light(pet_palette[i]);
+        memcpy(nursery_palette, pet_palette, sizeof(nursery_palette));
         for (unsigned i = 0; i < 5; i++) {
             uint16_t a = window_hour_colors[hour * 5 + i];
             uint16_t b = window_hour_colors[((hour + 1) % 24) * 5 + i];
-            nursery_palette[window_materials[i]] = nursery_tint(blend(a, b, minute, 60), false);
+            nursery_palette[window_materials[i]] = blend(a, b, minute, 60);
         }
         window_night = nursery_night();
         int period = window_night ? 660 : 780;
         int t = (hour * 60 + minute + 1440 - (window_night ? 1140 : 360)) % 1440;
         window_cx = 99 + (80 * t + period / 2) / period;
         window_cy = 63 - (144 * t * (period - t) + period * period / 2) / (period * period);
+        update_nursery_lighting();
         return;
     }
     const uint8_t start = hour / 3;
@@ -1215,7 +1285,13 @@ static void begin_frame(uint32_t now) {
     }
     const int min_y = next.y < frame.y ? next.y : frame.y;
     const int max_y = y > frame.y ? y : frame.y;
-    if (min_y < GROUND) area.top -= GROUND - min_y;
+    if (using == TOY_STRESS_BALL && elapsed < BALL_PUSH_MS &&
+        frame.using_toy == TOY_STRESS_BALL && frame.elapsed < BALL_PUSH_MS) {
+        /* During a push, only the rabbit and changing props need repainting. */
+        area.top = min_y - RABBIT_ANCHOR_Y;
+        area.left += DIRTY_MARGIN - RABBIT_ANCHOR_X;
+        area.right -= DIRTY_MARGIN - (RABBIT_WIDTH - RABBIT_ANCHOR_X);
+    } else if (min_y < GROUND) area.top -= GROUND - min_y;
     if (max_y > GROUND) next.bottom += max_y - GROUND;
     if (next.bottom > LCD_HEIGHT) next.bottom = LCD_HEIGHT;
     include_pat(&area, &frame);
@@ -1527,7 +1603,7 @@ static void paint_window_sky(uint8_t *line, int row, int left, int right) {
         for (unsigned i = 0; i < sizeof(window_stars); i += 2) {
             int x0 = window_stars[i];
             if (row != window_stars[i+1] || x0 + 2 <= left || x0 >= right) continue;
-            paint_span(line, x0 < left ? left : x0, x0+2 > right ? right : x0+2, nursery_tint(HEX565(0xfff0c6), false));
+            paint_span(line, x0 < left ? left : x0, x0+2 > right ? right : x0+2, HEX565(0xfff0c6));
         }
     }
     int dy = row - window_cy;
@@ -1537,7 +1613,7 @@ static void paint_window_sky(uint8_t *line, int row, int left, int right) {
         int dx = x - window_cx, d = dx * dx + dy * dy;
         if (d > (window_night ? 42 : 64) || (window_night && (dx-3)*(dx-3)+(dy+2)*(dy+2) <= 30)) continue;
         uint16_t c = window_night ? HEX565(0xffebc1) : d <= 40 ? HEX565(0xfff1bf) : HEX565(0xffd68e);
-        paint_span(line, x, x+1, nursery_tint(c, false));
+        paint_span(line, x, x+1, c);
     }
 }
 
@@ -1565,6 +1641,45 @@ static void paint_table(uint8_t *line, uint16_t row) {
     }
 }
 
+static void light_span(uint8_t *pixel, unsigned count, const LightTint *tint) {
+    const unsigned keep = tint->keep, red = tint->red + 128, green = tint->green + 128, blue = tint->blue + 128;
+    for (; count; count--, pixel += 2) {
+        const uint16_t color = (uint16_t)pixel[0] << 8 | pixel[1];
+        const unsigned r = ((color >> 11) * keep + red) >> 8;
+        const unsigned g = (((color >> 5) & 63) * keep + green) >> 8;
+        const unsigned b = ((color & 31) * keep + blue) >> 8;
+        const uint16_t lit = (r << 11) | (g << 5) | b;
+        pixel[0] = lit >> 8;
+        pixel[1] = (uint8_t)lit;
+    }
+}
+
+static void paint_nursery_lighting(uint8_t *line, uint16_t row) {
+    int window_left = 0, window_right = 0;
+    if (row >= 17 && row < 71 && (row < 44 || row > 46)) {
+        const int curtain = row < 49 ? 20 - (row - 12) / 3 : 8 + (row - 49) / 4;
+        window_left = 83 + curtain > 96 ? 83 + curtain : 96;
+        window_right = 196 - curtain < 184 ? 196 - curtain : 184;
+    }
+    const uint8_t *levels = nursery_levels[row / LIGHT_STEP];
+    for (unsigned x = frame.left; x < (unsigned)frame.right;) {
+        const unsigned cell = x / LIGHT_STEP;
+        const unsigned cell_end = (cell + 1) * LIGHT_STEP;
+        const unsigned end = cell_end < (unsigned)frame.right ? cell_end : (unsigned)frame.right;
+        const LightTint *tint = &nursery_tints[levels[cell]];
+        if (x >= (unsigned)window_right || end <= (unsigned)window_left) {
+            light_span(line, end - x, tint);
+            line += 2 * (end - x);
+            x = end;
+        } else {
+            for (; x < end; x++, line += 2) {
+                const bool outside = x >= (unsigned)window_left && x < (unsigned)window_right && (x < 137 || x > 141);
+                light_span(line, 1, outside ? &nursery_tints[0] : tint);
+            }
+        }
+    }
+}
+
 static void paint_row(uint8_t *line, uint16_t row) {
     const bool nursery = frame.scene == PET_NURSERY;
     const uint16_t *rows = nursery ? nursery_rows : garden_rows;
@@ -1581,7 +1696,6 @@ static void paint_row(uint8_t *line, uint16_t row) {
     }
     if (!nursery) paint_sky(line, row);
     if (nursery) paint_table(line, row);
-    if (frame.lamp_installed) paint_pendant_lamp(line, row);
 
     if (nursery) {
         int shadow_y = frame.action == PET_BINKY ? GROUND : frame.y;
@@ -1609,8 +1723,8 @@ static void paint_row(uint8_t *line, uint16_t row) {
     }
     paint_rabbit(line, row);
     if (frame.using_toy == TOY_RABBIT_HUTCH) {
-        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 6, 40, 2, nursery_light(HEX565(0xf8c3ae)));
-        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 4, 40, 2, nursery_light(HEX565(0xc38277)));
+        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 6, 40, 2, HEX565(0xf8c3ae));
+        paint_rect(line, row, frame.hutch_x - 20, frame.hutch_y - 4, 40, 2, HEX565(0xc38277));
     }
     if (frame.food_count && frame.foods[0].stage == FOOD_EATING) {
         PetFloorFood bite = frame.foods[0];
@@ -1622,6 +1736,8 @@ static void paint_row(uint8_t *line, uint16_t row) {
         }
         paint_fruit(line, row, &bite);
     }
+    if (nursery) paint_nursery_lighting(line, row);
+    if (frame.lamp_installed) paint_pendant_lamp(line, row);
 
     const uint16_t accent = RGB565(255, 243, 201);
     if (frame.action == PET_SLEEP) {
