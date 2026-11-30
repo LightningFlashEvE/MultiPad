@@ -21,7 +21,7 @@ import PetHeadKnob from '../components/homePage/PetHeadKnob.vue'
 import { createPetItemPreview, previewCare } from '../components/screenPage/petItemPreview'
 import PerformanceDisplay from '../components/screenPage/PerformanceDisplay.vue'
 import { petParameters, petParameterContent, petStats, type HutchPosition, type PetParameter, type PetState } from '../components/screenPage/petDisplay'
-import { invertPetEnergy, petScenes, petItems, petStateGeneration, readStressBallX, stressBallToy,
+import { invertPetEnergy, petScenes, petItems, petStateGeneration, readStressBallX, readStressBallDrop, stressBallToy,
   petLampCommand, petToggleLampCommand, petLampIsLit, petLampState, isHutchPosition, defaultHutchPosition } from '../utils/petCatalog'
 import { furniturePositionValid, newPetWarehouse, petBuySnackCommand, petFruitIds, petFruitLabels, petFruitStockMessage, petOutOfStockStatus, petFurniture, petMaxCoins, petMaxStock,
   petSnackPack, petSnackPrice, petStarterItems, petWarehouseBytes, readPetWarehouse, type PetFurnitureId, type PetPosition } from '../utils/petCatalog'
@@ -95,7 +95,7 @@ watch(petLinked, linked => {
     bindings.value = undefined
     bedtime.value = false
     Object.assign(petState.value, { active: false, stats: { ...(petState.value.stats ?? previewCare) }, activeToy: 0, toyPhase: 0, action: 1,
-      deployedToys: [0, 0], foods: [], toyDrop: 100, queue: 0, fruit: 0, headPatRemaining: 0, hutchPosition: { ...offlineHutch },
+      deployedToys: [0, 0], foods: [], toyDrop: 100, ballDrop: 100, queue: 0, fruit: 0, headPatRemaining: 0, hutchPosition: { ...offlineHutch },
       tablePosition: offlineFurniture.table, lampPosition: offlineFurniture.lamp, pendantLamp: offlineLamp,
       pendantLampLit: offlineLampLit, pendantLampManual: undefined })
   }
@@ -149,6 +149,7 @@ function applyPetReply(reply: { session?: string; payload: Uint8Array }) {
     scene: p.length >= 19 ? p[16] : 0,
     activeToy: p[17] ?? 0, toyPhase: p[18] ?? 0,
     ballX: readStressBallX(p, generation.value),
+    ballDrop: readStressBallDrop(p, generation.value),
     pendantLamp: lamp.installed, pendantLampLit: lamp.lit, pendantLampManual: lamp.manual,
     tablePosition: savedInventory?.table, lampPosition: savedInventory?.lamp, warehouse: savedInventory?.warehouse,
     hutchPosition: generation.value >= 4 ? { x: p[decorationOffset] | p[decorationOffset + 1] << 8, y: p[decorationOffset + 2] } : undefined,
@@ -394,7 +395,7 @@ async function interactWithPet(command: number, value: number) {
           : '键盘尚未确认此绑定。'
       }
       if (value === stressBallToy && command === 7)
-        interactionNotice.value = petState.value.deployedToys?.[petState.value.scene] === stressBallToy
+        interactionNotice.value = (petState.value.deployedToys?.[petState.value.scene] ?? 0) & stressBallToy
           ? '已投放兔兔解压球。' : '已收回兔兔解压球。'
       if (value === stressBallToy && command === 11)
         interactionNotice.value = '已邀请兔兔再玩一次。'

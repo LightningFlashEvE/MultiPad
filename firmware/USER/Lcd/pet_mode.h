@@ -90,7 +90,7 @@ typedef struct {
 uint8_t pet_mode_foods(PetFloorFood *out);
 uint8_t pet_mode_toy_drop(void);
 uint8_t pet_mode_room_foods(uint8_t scene, PetFloorFood *out);
-uint8_t pet_mode_room_drop(uint8_t scene);
+uint8_t pet_mode_room_drop(uint8_t scene, uint8_t toy);
 uint8_t pet_mode_room_flags(void);
 uint8_t pet_mode_control(uint8_t opcode, uint8_t value);
 uint8_t pet_mode_move_hutch(uint16_t x, uint16_t y);

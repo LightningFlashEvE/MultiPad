@@ -6,7 +6,7 @@ import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
 import type { HutchPosition, PetState } from './petDisplay'
 import { binkyMotion, createPetActionClock, petActions, petFurniture, petLampIsLit, petRunDurationMs, petRunPosition, petSceneLabels, petScenes, petWarehouseGeneration,
-  projectStressBallMotion, stressBall, stressBallPhase, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
+  petCarrotToy, petCarrotX, projectStressBallMotion, stressBall, stressBallPhase, stressBallToy, type PetFurniture, type PetFurnitureId } from '../../utils/petCatalog'
 
 const props = defineProps<{ state: PetState; connected: boolean; editableDecoration?: boolean; decorationBusy?: boolean;
   decorationGeneration?: number; selectedFurniture?: PetFurnitureId }>()
@@ -128,6 +128,7 @@ onMounted(() => {
   let lastSample: PetState | undefined
   let lastFoods: PetState['foods']
   let lastDrop: number | undefined
+  let lastBallDrop: number | undefined
   let sampleAt = 0
   let frameAt = 0
   let runFacing: number | undefined
@@ -140,7 +141,7 @@ onMounted(() => {
     const frameDuration = frameAt ? Math.min(now - frameAt, 80) : 16
     frameAt = now
     const { action, x: position, hour, season, scene, activeToy, toyPhase } = props.state
-    const { deployedToys, foods, toyDrop } = props.state
+    const { deployedToys, foods, toyDrop, ballDrop } = props.state
     const remaining = props.state.headPatRemaining ?? 0
     const patKind = props.state.headPatKind ?? 0
     if (props.state !== lastPatState || remaining !== lastRemaining || patKind !== lastPatKind) {
@@ -150,10 +151,11 @@ onMounted(() => {
       lastPatState = props.state
       lastPatKind = patKind
     }
-    if (lastSample !== props.state || lastFoods !== foods || lastDrop !== toyDrop) {
+    if (lastSample !== props.state || lastFoods !== foods || lastDrop !== toyDrop || lastBallDrop !== ballDrop) {
       lastSample = props.state
       lastFoods = foods
       lastDrop = toyDrop
+      lastBallDrop = ballDrop
       sampleAt = now
     }
     const nursery = petScenes[scene] === 'nursery'
@@ -198,7 +200,8 @@ onMounted(() => {
       stateAction === 'fall' || stateAction === 'jump' ? 'react' : stateAction
     const running = clip === 'run'
     const roaming = clip === 'walk' || clip === 'flee'
-    const playingCarrot = activeToy === 2
+    const playingCarrot = activeToy === petCarrotToy
+    const carrotX = props.connected && ballDrop === undefined ? 174 : petCarrotX
     const followingFood = !!foods?.length && (stateAction === 'fetch' || stateAction === 'eat')
     const facing = props.state.facing ?? direction
     const sampledBallX = props.state.ballX ?? stressBall.x
@@ -208,7 +211,7 @@ onMounted(() => {
       ? petRunPosition(position, facing, Math.min(now - sampleAt, 180, petRunDurationMs - (wireAge ?? 0)))
       : position)
       : props.connected || followingFood || activeToy === 3 || activeToy === stressBallToy || (props.state.rabbitY ?? 139) !== 139 ? position
-        : inHutch ? home.x : playingCarrot ? 151 : roaming ? 160 + Math.sin(now / 1750) * 94 : x
+        : inHutch ? home.x : playingCarrot ? carrotX - 23 : roaming ? 160 + Math.sin(now / 1750) * 94 : x
     if ((props.connected || running) && props.state.facing) direction = props.state.facing
     else if (!touched && Math.abs(target - x) > 1) direction = target > x ? 1 : -1
     const eating = foods?.find(food => food.stage === 2)
@@ -223,7 +226,7 @@ onMounted(() => {
     runFacing = running ? facing : undefined
     if (activeToy === 3 && toyPhase === 2) { x = position; direction = -1 }
     if (resting) { x = home.x; direction = -1 }
-    if (playingCarrot && toyPhase === 2) { x = 151; direction = 1 }
+    if (playingCarrot && toyPhase === 2) { x = carrotX - 23; direction = 1 }
     if (ballPlaying) { x = ballMotion?.x ?? position; direction = facing }
     let rabbitY = resting ? home.y : (props.state.rabbitY ?? 139)
     if (ballPose?.clip === 'walk') rabbitY += 3
@@ -263,24 +266,25 @@ onMounted(() => {
         display!.fillRect(Math.round(x) - radius, shadowY - 1 + row, radius * 2, 1))
     }
     const deployed = deployedToys?.[scene] ?? (nursery ? 1 : 0)
-    const drop = Math.min(1, (toyDrop ?? 100) / 100 + (now - sampleAt) / 650)
-    const dy = -Math.round(146 * (1 - drop))
+    const dropOffset = (progress: number) => -Math.round(146 * (1 - Math.min(1, progress / 100 + (now - sampleAt) / 650)))
+    const dy = dropOffset(toyDrop ?? 100)
     if (nursery && (fixedDecoration || deployed === 1))
       display!.drawImage(hutch, home.x - 41, home.y - 69 + (fixedDecoration ? 0 : dy))
-    if (deployed === 2) {
+    if (deployed & petCarrotToy) {
       display!.save()
       display!.translate(0, dy)
-      drawCarrotToy(display!, playingCarrot && toyPhase === 2, elapsed)
+      drawCarrotToy(display!, playingCarrot && toyPhase === 2, elapsed, carrotX)
       display!.restore()
     }
-    if (deployed === stressBallToy) {
+    if (deployed & stressBallToy) {
       const ballX = ballMotion?.ballX ?? sampledBallX
-      if (dy === 0) {
+      const ballDy = dropOffset(ballDrop ?? toyDrop ?? 100)
+      if (ballDy === 0) {
         display!.fillStyle = 'rgba(96, 67, 50, .2)'
         display!.fillRect(ballX - 12, stressBall.y + 12, 24, 1)
         display!.fillRect(ballX - 9, stressBall.y + 13, 18, 1)
       }
-      drawStressBall(display!, ballX, stressBall.y + dy, ballPose?.squash, ballX - stressBall.x)
+      drawStressBall(display!, ballX, stressBall.y + ballDy, ballPose?.squash, ballX - stressBall.x)
     }
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
       ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined

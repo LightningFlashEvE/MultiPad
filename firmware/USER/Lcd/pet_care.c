@@ -123,7 +123,7 @@ void pet_care_init(uint16_t flash_id) {
                 for (unsigned k = 0; k < PET_KEY_COUNT; k++)
                     if (record[48] & (1u << k)) care.bindings[k] = ITEM_STRESS_BALL;
                 for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++)
-                    if (record[49] & (1u << scene)) care.placed[scene] = TOY_STRESS_BALL;
+                    if (record[49] & (1u << scene)) care.placed[scene] |= TOY_STRESS_BALL;
             }
             next_slot = (base + (i + bytes + RECORD_BYTES - 1) / RECORD_BYTES) % SLOTS;
         }
@@ -157,9 +157,9 @@ void pet_care_bind(uint8_t key, uint8_t item) {
     pet_care_save();
 }
 
-void pet_care_set_toy(uint8_t scene, uint8_t toy) {
-    if (scene >= PET_SCENE_COUNT || (toy && toy != TOY_CARROT && toy != TOY_STRESS_BALL) || care.placed[scene] == toy) return;
-    care.placed[scene] = toy;
+void pet_care_set_toys(uint8_t scene, uint8_t toys) {
+    if (scene >= PET_SCENE_COUNT || (toys & ~ROOM_TOYS) || care.placed[scene] == toys) return;
+    care.placed[scene] = toys;
     dirty = true;
     pet_care_save();
 }
@@ -361,7 +361,6 @@ static bool append_record(void) {
     record[12] = care.scene;
     record[13] = care.follow_time;
     memcpy(record + 14, care.bindings, PET_KEY_COUNT);
-    memcpy(record + 22, care.placed, PET_SCENE_COUNT);
     record[24] = (uint8_t)care.hutch_x;
     record[25] = (uint8_t)(care.hutch_x >> 8);
     record[26] = care.hutch_y;
@@ -384,9 +383,9 @@ static bool append_record(void) {
         record[14 + k] = 0;
         record[48] |= 1u << k;
     }
-    for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++) if (care.placed[scene] == TOY_STRESS_BALL) {
-        record[22 + scene] = 0;
-        record[49] |= 1u << scene;
+    for (unsigned scene = 0; scene < PET_SCENE_COUNT; scene++) {
+        record[22 + scene] = care.placed[scene] & TOY_CARROT;
+        if (care.placed[scene] & TOY_STRESS_BALL) record[49] |= 1u << scene;
     }
     uint16_t crc = crc16(record, sizeof(record));
     record[RECORD_BYTES-2] = (uint8_t)crc;

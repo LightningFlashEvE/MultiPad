@@ -362,12 +362,12 @@ const carrotRows = [
 const carrotColors: Record<string, string> = { g: '#60996c', h: '#ffcc80', f: '#f29a57', x: '#a7654a' }
 const carrotMotion = [[0, 0], [2, -3], [4, -2], [2, 0]]
 
-export function drawCarrotToy(ctx: CanvasRenderingContext2D, nudging: boolean, elapsed: number) {
+export function drawCarrotToy(ctx: CanvasRenderingContext2D, nudging: boolean, elapsed: number, center: number) {
   const [dx, dy] = carrotMotion[nudging ? Math.floor(elapsed / 120) % 4 : 0]
   carrotRows.forEach((row, y) => {
     for (let x = 0; x < row.length; x++) {
       const color = carrotColors[row[x]]
-      if (color) rect(ctx, color, 165 + dx + x * 2, 123 + dy + y * 2, 2, 2)
+      if (color) rect(ctx, color, center - 9 + dx + x * 2, 123 + dy + y * 2, 2, 2)
     }
   })
 }

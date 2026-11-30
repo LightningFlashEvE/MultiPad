@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, stressBallToy, type PetWarehouse } from '../../utils/petCatalog'
+import { petItems, petFruitIds, petFruitStockMessage, petOwnedCarrot, petMultiToyGeneration, stressBallToy, type PetWarehouse } from '../../utils/petCatalog'
 
 const props = defineProps<{
   selected: number
@@ -12,6 +12,7 @@ const props = defineProps<{
   scene: number
   deployedToys?: readonly number[]
   toyDrop?: number
+  ballDrop?: number
   foodCount: number
   full: boolean
   warehouse?: PetWarehouse
@@ -35,14 +36,15 @@ const placement = computed(() => !props.connected || props.generation >= 3)
 const targetScene = computed(() => selectedItem.value.id === 'rabbit_hutch' ? 1 : props.scene)
 const deployed = computed(() => props.deployedToys?.[targetScene.value] ?? 0)
 const visiting = computed(() => independentHutch.value && selectedItem.value.kind === 'decoration')
-const placed = computed(() => !visiting.value && selectedItem.value.kind !== 'fruit' && deployed.value === selectedItem.value.wireId)
+const placed = computed(() => !visiting.value && selectedItem.value.kind !== 'fruit' && Boolean(deployed.value & selectedItem.value.wireId))
 const selectedSnack = computed(() => petFruitIds[selectedItem.value.itemId - 1])
 const stockNotice = computed(() => selectedSnack.value && props.warehouse?.snacks[selectedItem.value.itemId - 1] === 0
   ? petFruitStockMessage(selectedSnack.value) : '')
 const boundKeys = computed(() => (props.bindings ?? []).flatMap((id, key) => id === selectedItem.value.itemId ? [key] : []))
 const canUse = computed(() => available.value && !props.busy && (placement.value || !props.activeToy) &&
   (selectedItem.value.kind !== 'fruit' || props.foodCount < 8 && !stockNotice.value))
-const canReplay = computed(() => !props.busy && (props.toyDrop ?? 100) === 100 &&
+const canReplay = computed(() => !props.busy &&
+  ((selectedItem.value.wireId === stressBallToy ? props.ballDrop ?? props.toyDrop : props.toyDrop) ?? 100) === 100 &&
   (selectedItem.value.wireId === stressBallToy ? props.activeToy !== stressBallToy : !props.activeToy))
 const useLabel = computed(() => {
   const item = selectedItem.value
@@ -50,7 +52,8 @@ const useLabel = computed(() => {
   if (visiting.value) return '去兔窝小憩'
   const room = targetScene.value !== props.scene ? '去宝宝房' : ''
   if (!placement.value) return room + '使用' + item.label
-  return room + (placed.value ? '收回' : deployed.value ? '替换为' : '投放') + item.label
+  const replaces = props.connected && props.generation < petMultiToyGeneration && deployed.value
+  return room + (placed.value ? '收回' : replaces ? '替换为' : '投放') + item.label
 })
 const boundLabel = (id: number) => petItems.find(item => item.itemId === id)?.label ?? '未绑定'
 </script>

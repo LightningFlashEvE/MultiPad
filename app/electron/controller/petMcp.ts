@@ -7,7 +7,8 @@ import { z } from 'zod'
 import SerialConnect from './serialPort'
 import { petCareGuide, petServerInstructions } from './petCareGuide'
 import type { PetRequest } from './screenReadback'
-import { invertPetEnergy, petActions, playableActions, petScenes, petRoomItems, petToyIds, petToyPhases, readStressBallX, stressBallToy, petFruitIds as fruits,
+import { invertPetEnergy, petActions, playableActions, petScenes, petRoomItems, petToyIds, petToyPhases,
+  readStressBallX, readStressBallDrop, petMultiToyGeneration, stressBallToy, petFruitIds as fruits,
   petItems, toysForScene, petStateGeneration, petFoodStages, petHeadGestures, petDecorations, hutchBounds, timedPetActions, petMaxDurationSeconds, petTimedActionCommand, petLampCommand, petLampGeneration, petLampState, petAutoSleepEnergy, petRecoveredEnergy,
   readPetWarehouse, petWarehouseBytes, petFruitStockMessage, petOutOfStockStatus } from '../../src/utils/petCatalog'
 
@@ -75,6 +76,14 @@ function decodeState(payload: Buffer, session?: string) {
   const lamp = petLampState(payload[27], payload[9])
   const inventory = readPetWarehouse(payload, generation)
   const timingTail = payload.length - (inventory ? petWarehouseBytes : 0)
+  const multiToy = generation >= petMultiToyGeneration
+  const toyIds = (value: number) => petRoomItems.filter(item => multiToy ? value & item.wireId && item.kind === 'toy'
+    : value === item.wireId).map(item => item.id)
+  const placedToys = generation >= 3 ? { garden: toyIds(payload[29]), nursery: toyIds(payload[30]) } : null
+  const ballDrop = readStressBallDrop(payload, generation)
+  const otherBallDrop = readStressBallDrop(payload, generation, true)
+  const dropsByToy = ballDrop === undefined ? null : { carrot_toy: payload[31], stress_ball: ballDrop }
+  const otherCarrotDrop = payload[endOfFoods + 8]
   return {
     session,
     generation,
@@ -103,7 +112,9 @@ function decodeState(payload: Buffer, session?: string) {
     timedRemainingSeconds: generation >= 11 ? payload.readUInt16LE(timingTail - 5) : null,
     actionAgeMs: generation >= 8 ? payload.readUInt16LE(timingTail - 3) : null,
     facing: generation >= 6 ? (flags & 1 ? 'right' : 'left') : null,
-    otherRoom: generation >= 6 ? { scene: other, foods: readFoods(endOfFoods + 9), toyDropProgress: payload[endOfFoods + 8] } : null,
+    otherRoom: generation >= 6 ? { scene: other, foods: readFoods(endOfFoods + 9),
+      toyDropProgress: Math.min(otherCarrotDrop, otherBallDrop ?? 100),
+      ...(otherBallDrop === undefined ? {} : { toyDropById: { carrot_toy: otherCarrotDrop, stress_ball: otherBallDrop } }) } : null,
     awaitingPlay: generation >= 6 ? { garden: Boolean(flags & 2), nursery: Boolean(flags & 4) } : null,
     headPet: generation >= 5 ? { remainingMs: payload[endOfFoods + 4] * 10,
       ...(generation >= 6 ? { phase: payload[endOfFoods + 6] } : {}),
@@ -113,8 +124,10 @@ function decodeState(payload: Buffer, session?: string) {
       petItems.find(item => item.itemId === slot)?.id ?? null) : null,
     followRealTime: generation >= 3 ? Boolean(payload[27] & 1) : null,
     bedtime: generation >= 3 ? Boolean(payload[27] & 2) : null,
-    deployedToys: generation >= 3 ? { garden: toyForWireId(payload[29]), nursery: toyForWireId(payload[30]) } : null,
-    toyDropProgress: generation >= 3 ? payload[31] : null,
+    deployedToys: placedToys ? { garden: placedToys.garden.at(-1) ?? null, nursery: placedToys.nursery.at(-1) ?? null } : null,
+    placedToys,
+    toyDropProgress: generation >= 3 ? Math.min(payload[31], ballDrop ?? 100) : null,
+    toyDropById: dropsByToy,
     foods: generation >= 3 ? readFoods(32) : null
   }
 }
@@ -145,7 +158,7 @@ function availableNow(state: State) {
   const legacyBusy = !floor && Boolean(fruit || state.queuedFruit || occupied)
   const full = state.stats?.satiety === 100
   const foodSlots = 8 - (state.foods?.length ?? state.queuedFruit)
-  const deployed = scene && state.deployedToys?.[scene]
+  const placed = (scene && state.placedToys?.[scene]) || []
   const actions = playableActions.filter(action => {
     if (!active || fruit || legacyBusy) return false
     if ((action === 'groom_fur' || action === 'groom_ear') && generation < 9) return false
@@ -161,9 +174,11 @@ function availableNow(state: State) {
     feed: active && foodSlots > 0 && !(generation === 2 && occupied) && (!state.warehouse || state.warehouse.snacks.some(count => count > 0)),
     foodSlots: active ? foodSlots : 0,
     useToys: active && !legacyBusy ? availableToys : [],
-    placeToys: active && floor ? availableToys.filter(toy => !deployed || toy === deployed) : [],
-    interactToys: active && deployed && !occupied && state.toyDropProgress === 100 && (!state.foods?.length || leavesFoodOnGround(state))
-      ? [deployed] : [],
+    placeToys: active && floor ? availableToys.filter(toy => generation >= petMultiToyGeneration || !placed.length || placed.includes(toy)) : [],
+    interactToys: active && !occupied && (!state.foods?.length || leavesFoodOnGround(state)) ? placed.filter(toy => {
+      const drop = toy === 'rabbit_hutch' ? state.toyDropProgress : state.toyDropById?.[toy] ?? state.toyDropProgress
+      return drop === 100
+    }) : [],
     visitDecorations: active && generation >= 4 && !fruit ? ['rabbit_hutch', ...(actions.includes('inspect_table') ? ['nursery_table'] : [])] : [],
     moveDecorations: active && generation >= 4 ? ['rabbit_hutch'] : [],
     scenes: active && generation >= 2 ? petScenes.filter(id => !legacyBusy || id === scene) : [],
@@ -266,10 +281,11 @@ function automaticBehaviors(s: Awaited<ReturnType<typeof command>>, rabbitOnly =
   const canEat = !!stats && stats.satiety < 90
   const canSleep = !!stats && stats.energy <= (s.generation >= 11 ? petAutoSleepEnergy : 75)
   const canPlay = !!stats && stats.mood < 90 && stats.energy > 15
+  const placed = s.scene && s.placedToys?.[s.scene]
   if (canEat && (s.foods?.length || s.queuedFruit)) return []
   if (rabbitOnly) {
     if (s.action === 'sleep') return stats && stats.energy >= (s.generation >= 11 ? petRecoveredEnergy : 95) && !s.timedRemainingSeconds && a.actions.includes('idle') ? ['idle'] : []
-    const toyPending = s.scene && (s.awaitingPlay?.[s.scene] || (s.deployedToys?.[s.scene] && s.toyDropProgress !== null && s.toyDropProgress < 100))
+    const toyPending = s.scene && (s.awaitingPlay?.[s.scene] || (placed?.length && s.toyDropProgress !== null && s.toyDropProgress < 100))
     if (s.bedtime || toyPending || (s.action !== 'idle' && s.action !== 'walk' &&
         !(interrupt && s.action && interruptibleActions.has(s.action)))) return []
   }
@@ -278,9 +294,9 @@ function automaticBehaviors(s: Awaited<ReturnType<typeof command>>, rabbitOnly =
     const snack = fruits.findIndex(f => f === b)
     if (snack >= 0) return canEat && a.feed && !s.foods?.length && !s.queuedFruit &&
       (!s.warehouse || s.warehouse.snacks[snack] > 0)
-    if (b === 'place_carrot') return canPlay && a.placeToys.includes('carrot_toy') && s.scene && !s.deployedToys?.[s.scene]
+    if (b === 'place_carrot') return canPlay && a.placeToys.includes('carrot_toy') && s.scene && !placed?.includes('carrot_toy')
     if (b === 'play_carrot') return canPlay && a.interactToys.includes('carrot_toy')
-    if (b === 'place_stress_ball') return canPlay && a.placeToys.includes('stress_ball') && s.scene && !s.deployedToys?.[s.scene]
+    if (b === 'place_stress_ball') return canPlay && a.placeToys.includes('stress_ball') && s.scene && !placed?.includes('stress_ball')
     if (b === 'play_stress_ball') return canPlay && a.interactToys.includes('stress_ball')
     if (b === 'visit_hutch') return canSleep && a.visitDecorations.length > 0
     if (b === 'garden' || b === 'nursery') return s.scene !== b && a.scenes.includes(b)
@@ -366,7 +382,7 @@ export function createPetMcp(enabled: () => boolean = () => true,
     if (!rabbitOnly) return snapshot
     const future = state.bedtime || state.action === 'sleep' ? state : {
       ...state, action: 'idle' as const, headPet: null, fruit: null, foods: null, queuedFruit: 0,
-      activeToy: null, activeDecoration: null, awaitingPlay: null, toyDropProgress: 100
+      activeToy: null, activeDecoration: null, awaitingPlay: null, toyDropProgress: 100, toyDropById: null
     }
     return { ...snapshot, foodPending: Boolean(state.fruit || state.queuedFruit || state.foods?.length),
       interruptibleBehaviors: automaticBehaviors(state, true, true),
@@ -438,7 +454,7 @@ export function createPetMcp(enabled: () => boolean = () => true,
   }))
 
   server.registerTool('pet_use_toy', {
-    description: '切换当前场景中的玩具。首次放下后兔子会去玩；再次选择同一玩具会收回，选择其他玩具会替换。旧版固件执行一次短暂互动。',
+    description: '在当前场景放下或收回指定玩具。第 15 代固件可同时放置不同玩具，早期固件只有一个玩具位置。',
     inputSchema: { toy: z.enum(petToyIds) }
   }, ({ toy }) => result(async () => {
     // Existing clients used this call for a hutch rest before it became permanent scenery.
@@ -447,7 +463,7 @@ export function createPetMcp(enabled: () => boolean = () => true,
   }))
 
   server.registerTool('pet_place_toy', {
-    description: '在当前场景的空位放下玩具。相同玩具已放置时保持原状；若已有其他玩具，返回忙。',
+    description: '在当前场景放下指定玩具。同一件已放置时保持原状。旧固件可能只有一个位置。',
     inputSchema: { toy: z.enum(petToyIds) }
   }, ({ toy }) => result(() => command(commands.placeToy, petRoomItems.find(entry => entry.id === toy)!.wireId)))
 

@@ -293,12 +293,19 @@ static void display_mode_survives_reboot(void) {
 static void ball_placement_and_binding_survive_reboot(void) {
     new_flash();
     pet_care_bind(2, ITEM_STRESS_BALL);
-    pet_care_set_toy(PET_NURSERY, TOY_STRESS_BALL);
+    pet_care_set_toys(PET_NURSERY, TOY_STRESS_BALL);
     assert(flash[last_program - FIRST * SECTOR + 23] == 0);
     pet_care_init(W25Q128);
     assert(pet_care_get()->bindings[2] == ITEM_STRESS_BALL);
     assert(pet_care_get()->placed[PET_NURSERY] == TOY_STRESS_BALL);
     assert(pet_care_get()->placed[PET_GARDEN] == 0);
+    pet_care_set_toys(PET_NURSERY, ROOM_TOYS);
+    assert(flash[last_program - FIRST * SECTOR + 23] == TOY_CARROT);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->placed[PET_NURSERY] == ROOM_TOYS);
+    pet_care_set_toys(PET_NURSERY, TOY_CARROT);
+    pet_care_init(W25Q128);
+    assert(pet_care_get()->placed[PET_NURSERY] == TOY_CARROT);
     stats(65, 75, 70, 35);
 }
 

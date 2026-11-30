@@ -45,8 +45,9 @@ export interface PetState {
   pendantLamp?: boolean
   pendantLampLit?: boolean
   pendantLampManual?: boolean
-  deployedToys?: readonly number[]
+  deployedToys?: readonly number[] // The placed toy IDs form a bitmask per room.
   toyDrop?: number
+  ballDrop?: number
   foods?: readonly { id: number; x: number; y: number; stage: number }[]
 }
 

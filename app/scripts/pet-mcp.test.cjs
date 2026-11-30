@@ -27,7 +27,7 @@ const guide = loadModule('../electron/controller/petCareGuide.ts', { [pathToCata
 function payload(generation = 4, fields = {}, foodIds = [], headPet = [0, 0]) {
   const endOfFoods = 33 + foodIds.length * 6
   const p = Buffer.alloc(endOfFoods + 10 + (generation >= 11 ? 5 : generation >= 8 ? 3 : Number(generation === 7))
-    + (generation >= 13 ? 17 : 0) + (generation >= 14 ? 2 : 0))
+    + (generation >= 13 ? 17 : 0) + (generation >= 14 ? 2 : 0) + (generation >= 15 ? 2 : 0))
   p.set([1,0,78,0,0,0,0,0,0,12,1,0,65,24,68,45,1,0,0])
   p[31] = 100
   p[32] = foodIds.length
@@ -35,6 +35,7 @@ function payload(generation = 4, fields = {}, foodIds = [], headPet = [0, 0]) {
   p.set([246,0,142,139,...headPet], endOfFoods)
   if (generation >= 13) p.set([98,0,116,222,0,0,100,0,8,8,8,8,8,8,8,8,15], p.length - 18)
   if (generation >= 14) p.writeUInt16LE(174, p.length - 24)
+  if (generation >= 15) p.set([100,100], p.length - 26)
   if (generation >= 7) p[p.length - 1] = generation
   for (const [i,v] of Object.entries(fields)) p[Number(i)] = v
   return p.subarray(0, [0, 12, 19, endOfFoods, endOfFoods + 4, endOfFoods + 6, endOfFoods + 10, endOfFoods + 11][generation] ?? p.length)
@@ -54,7 +55,7 @@ test('serial protocol probes with reads, and transmits each supported owner gest
   const { default: ScreenReadback } = loadModule('../electron/controller/screenReadback.ts', {
     [pathToCatalog]: catalog, '../../src/utils/deviceScreenFormat': { DEVICE_SCREEN_SIZES: [] }
   })
-  for (const generation of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]) {
+  for (const generation of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]) {
     const writes = []
     const reader = new ScreenReadback(async request => {
       const requested = request.readUInt32LE(6), offset = request.readUInt32LE(11)
@@ -82,7 +83,7 @@ test('serial protocol probes with reads, and transmits each supported owner gest
         const reply = await reader.readPet({ command: 22, value: input })
         assert.equal(reply.state, generation >= 5 ? 'ready' : 'unsupported')
       }
-      assert.deepEqual(writes.filter(p=>!p.offset).map(p=>p.requested), [14,13,12,11,10,9,8,7,6,5,4,3,2].filter(g=>g>=generation))
+      assert.deepEqual(writes.filter(p=>!p.offset).map(p=>p.requested), [15,14,13,12,11,10,9,8,7,6,5,4,3,2].filter(g=>g>=generation))
       const mutations = writes.filter(p=>p.offset).map(p=>p.offset)
       assert.deepEqual(mutations, generation >= 5 ? [0,1,2,3,4].map(v=>22|(v<<8)) : [])
       for (const value of [16, 17])
@@ -110,7 +111,7 @@ test('serial protocol probes with reads, and transmits each supported owner gest
         assert.equal((await reader.readPet({command:32,value:1})).state, 'unavailable')
       }
       for (const [command, value] of [[7, 4], [11, 4], [8, 11]])
-        assert.equal((await reader.readPet({command, value})).state, generation === 14 ? 'ready' : 'unsupported')
+        assert.equal((await reader.readPet({command, value})).state, generation >= 14 ? 'ready' : 'unsupported')
       if (generation === 5) assert.equal((await reader.readPet({command:22,value:5})).state, 'unsupported')
     } finally {
       reader.close()
@@ -126,6 +127,12 @@ test('serial protocol probes with reads, and transmits each supported owner gest
   assert.equal(catalog.readStressBallX(ball, 14), 174)
   ball.writeUInt16LE(0xffff, ball.length - 24)
   assert.equal(catalog.petStateGeneration(ball), 0)
+  assert.equal(catalog.petStateGeneration(payload(14, {30:6})), 0)
+  const multiple = payload(15, {29:4,30:6})
+  assert.equal(catalog.petStateGeneration(multiple), 15)
+  assert.equal(catalog.readStressBallX(multiple, 15), 174)
+  multiple[multiple.length - 26] = 101
+  assert.equal(catalog.petStateGeneration(multiple), 0)
 })
 
 function fixture(t) {
@@ -193,6 +200,19 @@ test('the nursery lamp reports installation and switches at dusk and dawn', asyn
   await f.call('pet_set_pendant_lamp', { installed: false })
   assert.equal(f.board.requests.at(-1).command, 28)
   assert.equal(f.board.requests.at(-1).value, 0)
+})
+
+test('the MCP state reports every placed toy and its own readiness', async t => {
+  const f = fixture(t)
+  await f.start()
+  f.board.payload = payload(15, {29:4,30:6})
+  f.board.payload[f.board.payload.length - 26] = 45
+  const falling = await f.call('pet_get_state')
+  assert.deepEqual(falling.placedToys, {garden:['stress_ball'], nursery:['carrot_toy','stress_ball']})
+  assert.deepEqual(falling.toyDropById, {carrot_toy:100, stress_ball:45})
+  assert.deepEqual(falling.availableNow.interactToys, ['carrot_toy'])
+  f.board.payload[f.board.payload.length - 26] = 100
+  assert.deepEqual((await f.call('pet_get_state')).availableNow.interactToys, ['carrot_toy','stress_ball'])
 })
 
 test('live availability follows floor capacity, satiety, rest, toy drop and work mode', async t => {

@@ -96,7 +96,7 @@ const useItem = (id: number) => run(['use', id])
             </section>
             <PetItemsPanel :selected="selectedItem" :bindings="settings.bindings" :generation="settings.generation"
               :connected="settings.connected" :busy="settings.busy" :active-toy="petState.activeToy" :scene="petState.scene"
-              :deployed-toys="petState.deployedToys" :toy-drop="petState.toyDrop" :food-count="petState.foods?.length ?? 0"
+              :deployed-toys="petState.deployedToys" :toy-drop="petState.toyDrop" :ball-drop="petState.ballDrop" :food-count="petState.foods?.length ?? 0"
               :full="petState.stats?.satiety === 100" :warehouse="settings.warehouse" @play="id => interactWithPet(11, id)"
               @select="selectItem" @bind="(key, id) => interactWithPet(8, (key << 4) | id)" @use="useItem" />
           </div>

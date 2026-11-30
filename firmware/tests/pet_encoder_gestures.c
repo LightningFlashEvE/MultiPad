@@ -547,7 +547,7 @@ static void idle_rabbit_revisits_persisted_room_toys(void) {
         const uint8_t toy = toys[i];
         assert(pet_mode_control(1, 0) == 0);
         pet_care_set_scene(PET_GARDEN);
-        pet_care_set_toy(PET_GARDEN, toy);
+        pet_care_set_toys(PET_GARDEN, toy);
         pet_care_adjust(100, 100, 100, 0);
         const uint8_t affection = pet_care_get()->affection;
         assert(pet_mode_control(1, 1) == 0);
@@ -566,6 +566,39 @@ static void idle_rabbit_revisits_persisted_room_toys(void) {
         }
     }
     assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+}
+
+static void room_toys_drop_and_recall_independently(void) {
+    assert(pet_mode_control(6, PET_GARDEN) == 0);
+    pet_care_adjust(100, 100, 100, 0);
+    assert(pet_mode_control(8, ITEM_CARROT) == 0);
+    assert(pet_mode_control(8, (1 << 4) | ITEM_STRESS_BALL) == 0);
+    assert(pet_mode_key_down(0));
+    advance(250);
+    assert(pet_mode_key_down(1));
+    assert(pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
+    assert(pet_mode_control(13, TOY_CARROT) == 0);
+    advance(410);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_CARROT) == 100);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_STRESS_BALL) < 100);
+    advance(250);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_key_down(0));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_STRESS_BALL);
+    assert(pet_mode_active_toy() == TOY_STRESS_BALL);
+    assert(pet_mode_control(13, TOY_CARROT) == 0);
+    assert(pet_mode_key_down(1));
+    assert(pet_care_get()->placed[PET_GARDEN] == TOY_CARROT);
+    assert(pet_mode_room_drop(PET_GARDEN, TOY_CARROT) < 100 && !pet_mode_active_toy());
+    assert(pet_mode_control(7, TOY_CARROT) == 0);
+    pet_care_set_toys(PET_GARDEN, ROOM_TOYS);
+    for (unsigned i = 0; i < 70000 && !pet_mode_active_toy(); i++) advance(1);
+    const uint8_t first = pet_mode_active_toy();
+    assert(first == TOY_CARROT || first == TOY_STRESS_BALL);
+    for (unsigned i = 0; i < 9000 && pet_mode_active_toy(); i++) advance(1);
+    for (unsigned i = 0; i < 70000 && !pet_mode_active_toy(); i++) advance(1);
+    assert(pet_mode_active_toy() == (ROOM_TOYS ^ first));
+    assert(pet_care_get()->placed[PET_GARDEN] == ROOM_TOYS);
 }
 
 int main(void) {
@@ -657,6 +690,7 @@ int main(void) {
     rabbit_pushes_and_hugs_the_stress_ball();
     dropping_the_ball_invites_the_sleeping_rabbit();
     idle_rabbit_revisits_persisted_room_toys();
+    room_toys_drop_and_recall_independently();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

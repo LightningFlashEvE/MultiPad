@@ -108,6 +108,27 @@ test('placing the ball wakes a happy rabbit after it lands and replay waits for 
   assert.equal(state.activeToy, catalog.stressBallToy)
 })
 
+test('the carrot and ball can land and be recalled independently', () => {
+  const { world, state, tick } = preview(100)
+  const { petCarrotToy, stressBallToy } = catalog
+  assert.equal(world.use(7, petCarrotToy), '')
+  tick(250)
+  assert.equal(world.use(7, stressBallToy), '')
+  tick(425)
+  assert.equal(state.deployedToys[0], petCarrotToy | stressBallToy)
+  assert.equal(state.toyDrop, 100)
+  assert(state.ballDrop > 0 && state.ballDrop < 100)
+  assert.equal(state.activeToy, petCarrotToy)
+  assert.equal(world.use(7, stressBallToy), '')
+  assert.equal(state.deployedToys[0], petCarrotToy)
+  assert.equal(state.activeToy, petCarrotToy)
+  assert.equal(world.use(7, stressBallToy), '')
+  assert.equal(world.use(7, petCarrotToy), '')
+  assert.equal(state.deployedToys[0], stressBallToy)
+  assert.equal(state.toyDrop, 100)
+  assert(state.ballDrop < 100)
+})
+
 test('a happy rabbit revisits deployed toys on its own after a cooldown', () => {
   for (const toy of [2, catalog.stressBallToy]) {
     const { world, state, tick } = preview(100)
@@ -534,9 +555,10 @@ test('the hutch moves independently of the carrot, including during approach and
   tick(4000)
   assert.equal(state.deployedToys[1], 2)
   world.use(14, 255 | (120 << 9))
+  const approachStartX = state.x
   world.use(3, 2)
   tick(450)
-  assert.ok(state.x > 151 && state.x < 255)
+  assert.ok(state.x > approachStartX && state.x < 255)
   assert.ok(state.rabbitY < 139 && state.rabbitY > 120)
   const startY = state.rabbitY
   world.use(14, 130 | (160 << 9))

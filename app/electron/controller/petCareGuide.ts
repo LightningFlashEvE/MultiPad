@@ -53,7 +53,7 @@ export const petCareGuide = {
   },
   scenes: {
     ids: petScenes, garden: '花园', nursery: '宝宝房',
-    scope: 'foods 与 toyDropProgress 描述当前场景。deployedToys 记录两个场景的玩具。第六代还通过 otherRoom 提供另一场景的食物和玩具落地进度，awaitingPlay 表示是否等待自动互动。' +
+    scope: 'foods 与 toyDropProgress 描述当前场景。placedToys 列出各场景的全部玩具；deployedToys 提供单件兼容视图。第 15 代的 toyDropById 提供各玩具的落地进度。otherRoom 提供另一场景的食物和落地进度，awaitingPlay 表示是否等待自动互动。' +
       '第 3 代起切换场景会打断当前互动，留下该场景的水果和玩具。切换到宝宝房时花园地上的水果仍可能存在。'
   },
   compatibility: {
