@@ -1318,21 +1318,31 @@ static void paint_fruit(uint8_t *line, uint16_t row, const PetFloorFood *food) {
 }
 
 static void paint_stress_ball(uint8_t *line, uint16_t row) {
+    static const uint16_t fur[] = {
+        HEX565(0x684330), HEX565(0x86583e), HEX565(0xa47450),
+        HEX565(0xbd8a60), HEX565(0xd0a176), HEX565(0xe4b98d)
+    };
     const int rx = BALL_HALF_WIDTH + frame.ball_squash, ry = BALL_HALF_HEIGHT - frame.ball_squash;
     const int dy = (int)row - BALL_Y - frame.ball_squash - drop_offset(frame.drop);
     if (abs(dy) > ry) return;
     const int edge = rx * rx * ry * ry;
     const int rotation = (frame.ball_x / 4) % 7 - 3;
     const int seam = rotation + (dy + 3) * (dy + 3) / 30 - 2;
+    const int local_row = dy + ry, v = local_row >> 1;
     for (int dx = -rx; dx <= rx; dx++) {
         const int distance = dx * dx * ry * ry + dy * dy * rx * rx;
         if (distance > edge) continue;
-        uint16_t color = HEX565(0x83bda8);
-        if (distance * 6 >= edge * 5) color = HEX565(0x456970);
-        else if (dx == seam) color = HEX565(0x659c91);
-        else if (dx == seam - 1 || (dx + 5) * (dx + 5) + (dy + 4) * (dy + 4) <= 13) color = HEX565(0xa9d9bf);
-        else if (dy >= 4) color = HEX565(0x59998e);
-        paint_span(line, frame.ball_x + dx, frame.ball_x + dx + 1, color);
+        const int column = dx + rx;
+        const bool rim = distance * 8 >= edge * 7;
+        if (rim && (column * 11 + local_row * 17 + column * local_row * 5) % 16 < 4) continue;
+
+        const int u = (column + local_row / 3 + rotation + 3) >> 1;
+        const int tuft = ((u * 13) ^ (v * 23) ^ (u * v * 3)) & 15;
+        const int light = dx * 3 + dy * 4;
+        int shade = light < -35 ? 4 : light < 1 ? 3 : light < 36 ? 2 : 1;
+        shade += tuft < 5 ? -1 : tuft >= 11 ? 1 : 0;
+        if (rim || (dx == seam && dy >= -7 && dy <= 8 && tuft >= 7)) shade--;
+        paint_span(line, frame.ball_x + dx, frame.ball_x + dx + 1, fur[shade < 0 ? 0 : shade]);
     }
 }
 

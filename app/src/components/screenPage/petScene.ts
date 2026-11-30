@@ -1,6 +1,8 @@
 export type PetAction = 'idle' | 'walk' | 'sleep' | 'eat' | 'react' | 'run' | 'flee' | 'blink' |
   'daydream' | 'trip_angry' | 'gaze_owner' | 'stand_watch' | 'inspect_table' | 'binky' | 'groom_fur' | 'groom_ear'
 
+const ballFur = ['#684330', '#86583e', '#a47450', '#bd8a60', '#d0a176', '#e4b98d']
+
 export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0) {
   const rx = 13 + squash, ry = 12 - squash
   const edge = rx * rx * ry * ry
@@ -8,11 +10,21 @@ export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: numb
   for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
     const distance = dx * dx * ry * ry + dy * dy * rx * rx
     if (distance > edge) continue
+    const row = dy + ry
+    const column = dx + rx
+    const rim = distance * 8 >= edge * 7
+    if (rim && (column * 11 + row * 17 + column * row * 5) % 16 < 4) continue
+
+    // Stagger two-pixel tufts so the fur reads as clumps at the display's native size.
+    const u = (column + Math.floor(row / 3) + rotation + 3) >> 1
+    const v = row >> 1
+    const tuft = ((u * 13) ^ (v * 23) ^ (u * v * 3)) & 15
+    const light = dx * 3 + dy * 4
+    let shade = light < -35 ? 4 : light < 1 ? 3 : light < 36 ? 2 : 1
+    shade += tuft < 5 ? -1 : tuft >= 11 ? 1 : 0
     const seam = rotation + Math.trunc((dy + 3) * (dy + 3) / 30) - 2
-    const color = distance * 6 >= edge * 5 ? '#456970'
-      : dx === seam ? '#659c91' : dx === seam - 1 || (dx + 5) ** 2 + (dy + 4) ** 2 <= 13 ? '#a9d9bf'
-        : dy >= 4 ? '#59998e' : '#83bda8'
-    rect(ctx, color, x + dx, y + squash + dy, 1, 1)
+    if (rim || (dx === seam && dy >= -7 && dy <= 8 && tuft >= 7)) shade--
+    rect(ctx, ballFur[Math.max(0, shade)], x + dx, y + squash + dy, 1, 1)
   }
 }
 
