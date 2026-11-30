@@ -75,6 +75,7 @@ int main(void) {
     oled_init_user();
     // lcd œ‘ æ
     lcd_init_user();
+    pet_mode_restore();
     // œ‘ æ≤Àµ•
     first_load_menu();
 

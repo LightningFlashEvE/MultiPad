@@ -316,6 +316,10 @@ static void start_mode(uint32_t now) {
     frame = (PetFrame){0};
 }
 
+void pet_mode_restore(void) {
+    if (pet_care_get()->pet_mode_enabled) start_mode(HAL_GetTick());
+}
+
 static void set_mode(bool enabled, uint8_t source, uint32_t now) {
     if (active == enabled) return;
     if (encoder_down && source != SOURCE_PHYSICAL) encoder_cancelled = true;
@@ -330,9 +334,9 @@ static void set_mode(bool enabled, uint8_t source, uint32_t now) {
         if (fruit && current_floor()->foods[0].stage == FOOD_EATING) current_floor()->foods[0].stage = FOOD_LANDED;
         fruit = 0;
         active = false;
-        pet_care_save();
-        screen_readback_restore_work_color();
     }
+    pet_care_set_mode(enabled);
+    if (!enabled) screen_readback_restore_work_color();
 }
 
 bool pet_mode_is_active(void) { return active; }

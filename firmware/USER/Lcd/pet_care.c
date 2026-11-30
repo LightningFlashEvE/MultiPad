@@ -118,6 +118,7 @@ void pet_care_init(uint16_t flash_id) {
                 care.coins = record[36] | record[37] << 8;
                 memcpy(care.stock, record + 38, PET_SNACKS);
                 care.owned_items = record[46];
+                care.pet_mode_enabled = record[47] == 1;
             }
             next_slot = (base + (i + bytes + RECORD_BYTES - 1) / RECORD_BYTES) % SLOTS;
         }
@@ -129,6 +130,13 @@ void pet_care_init(uint16_t flash_id) {
 }
 
 const PetCare *pet_care_get(void) { return &care; }
+
+void pet_care_set_mode(bool enabled) {
+    if (care.pet_mode_enabled == enabled) return;
+    care.pet_mode_enabled = enabled;
+    dirty = true;
+    pet_care_save();
+}
 
 void pet_care_set_scene(uint8_t scene) {
     if (scene == care.scene || scene >= PET_SCENE_COUNT) return;
@@ -365,6 +373,8 @@ static bool append_record(void) {
     record[37] = (uint8_t)(care.coins >> 8);
     memcpy(record + 38, care.stock, PET_SNACKS);
     record[46] = care.owned_items;
+    /* Older V4 records left this byte zero, which restores work mode. */
+    record[47] = care.pet_mode_enabled;
     uint16_t crc = crc16(record, sizeof(record));
     record[RECORD_BYTES-2] = (uint8_t)crc;
     record[RECORD_BYTES-1] = (uint8_t)(crc >> 8);

@@ -18,7 +18,7 @@ enum { PET_OWN_CARROT = 1, PET_OWN_HUTCH = 2, PET_OWN_TABLE = 4, PET_OWN_LAMP = 
 typedef struct {
     uint8_t satiety, energy, mood, affection, scene;
     uint8_t bindings[PET_KEY_COUNT];
-    bool follow_time, pendant_lamp;
+    bool follow_time, pendant_lamp, pet_mode_enabled;
     uint8_t placed[PET_SCENE_COUNT];
     uint16_t hutch_x;
     uint8_t hutch_y;
@@ -28,6 +28,7 @@ typedef struct {
 
 void pet_care_init(uint16_t flash_id);
 const PetCare *pet_care_get(void);
+void pet_care_set_mode(bool enabled);
 void pet_care_set_scene(uint8_t scene);
 bool pet_care_set_stat(uint8_t index, uint8_t value);
 void pet_care_adjust(int satiety, int energy, int mood, int affection);

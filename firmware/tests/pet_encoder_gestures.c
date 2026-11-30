@@ -452,6 +452,23 @@ static void separate_taps_and_continued_rubs_reward_at_their_own_rate(void) {
     scan(false, 0);
 }
 
+static void restore_display_mode_draws_without_host(void) {
+    assert(pet_mode_control(1, 0) == 0);
+    assert(!pet_care_get()->pet_mode_enabled);
+    pet_mode_restore();
+    assert(!pet_mode_is_active());
+
+    pet_care_set_mode(true);
+    memset(lcd, 0xff, sizeof(lcd));
+    pet_mode_restore();
+    assert(pet_mode_is_active());
+    advance(150);
+    assert(pet_mode_frames() > 0);
+    assert(lcd[100][160] != 0xffff);
+    assert(pet_mode_control(1, 0) == 0);
+    assert(!pet_care_get()->pet_mode_enabled);
+}
+
 int main(void) {
     pet_care_init(0); /* In-memory care. Separate NOR tests exercise durable storage. */
     gestures_and_framebuffer();
@@ -536,6 +553,7 @@ int main(void) {
     run_reaches_edge_without_mid_stride_reversal();
     empty_snacks_report_stock_and_show_a_temporary_lcd_notice();
     separate_taps_and_continued_rubs_reward_at_their_own_rate();
+    restore_display_mode_draws_without_host();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }
