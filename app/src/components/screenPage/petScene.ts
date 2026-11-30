@@ -1,30 +1,34 @@
 export type PetAction = 'idle' | 'walk' | 'sleep' | 'eat' | 'react' | 'run' | 'flee' | 'blink' |
   'daydream' | 'trip_angry' | 'gaze_owner' | 'stand_watch' | 'inspect_table' | 'binky' | 'groom_fur' | 'groom_ear'
 
-const ballFur = ['#684330', '#86583e', '#a47450', '#bd8a60', '#d0a176', '#e4b98d']
+const ballFur = [
+  '#65432f', '#755039', '#865c42', '#95694c', '#a57455', '#b17f5e',
+  '#be8b68', '#c99874', '#d2a47f', '#d9ad88', '#e2b796', '#e9c3a0'
+]
 
 export function drawStressBall(ctx: CanvasRenderingContext2D, x: number, y: number, squash = 0) {
   const rx = 13 + squash, ry = 12 - squash
   const edge = rx * rx * ry * ry
-  const rotation = Math.floor(x / 4) % 7 - 3
+  const rotation = Math.trunc((x - 196) / 5)
   for (let dy = -ry; dy <= ry; dy++) for (let dx = -rx; dx <= rx; dx++) {
     const distance = dx * dx * ry * ry + dy * dy * rx * rx
-    if (distance > edge) continue
     const row = dy + ry
     const column = dx + rx
-    const rim = distance * 8 >= edge * 7
-    if (rim && (column * 11 + row * 17 + column * row * 5) % 16 < 4) continue
+    const edgeVariation = 63 + (column * 11 + row * 17 + column * row * 5) % 5
+    if (distance * 64 > edge * edgeVariation) continue
 
-    // Stagger two-pixel tufts so the fur reads as clumps at the display's native size.
-    const u = (column + Math.floor(row / 3) + rotation + 3) >> 1
-    const v = row >> 1
-    const tuft = ((u * 13) ^ (v * 23) ^ (u * v * 3)) & 15
-    const light = dx * 3 + dy * 4
-    let shade = light < -35 ? 4 : light < 1 ? 3 : light < 36 ? 2 : 1
-    shade += tuft < 5 ? -1 : tuft >= 11 ? 1 : 0
-    const seam = rotation + Math.trunc((dy + 3) * (dy + 3) / 30) - 2
-    if (rim || (dx === seam && dy >= -7 && dy <= 8 && tuft >= 7)) shade--
-    rect(ctx, ballFur[Math.max(0, shade)], x + dx, y + squash + dy, 1, 1)
+    // Stagger fine strands over a brighter center and a shaded edge.
+    const fiber = ((column + (row >> 1) + rotation) * 193) ^ ((row >> 1) * 389)
+    const nap = ((fiber ^ (fiber >>> 4) ^ (fiber >>> 7)) & 7) - 3
+    const depth = Math.trunc(30 * (edge - distance) / edge)
+    let light = 24 + depth - dx * 2 - dy * 2 + nap * 2
+    const seam = rotation + Math.trunc((dy + 2) * (dy + 2) / 36) - 1
+    if (Math.abs(dy) <= 9) {
+      if (dx === seam) light -= row % 4 ? 11 : 6
+      else if (dx === seam - 1) light += 3
+    }
+    const shade = Math.max(0, Math.min(ballFur.length - 1, Math.trunc(light / 6)))
+    rect(ctx, ballFur[shade], x + dx, y + squash + dy, 1, 1)
   }
 }
 

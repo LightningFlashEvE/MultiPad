@@ -269,8 +269,15 @@ onMounted(() => {
       drawCarrotToy(display!, playingCarrot && toyPhase === 2, elapsed)
       display!.restore()
     }
-    if (deployed === stressBallToy)
-      drawStressBall(display!, props.state.ballX ?? stressBall.x, stressBall.y + dy, ballPose?.squash)
+    if (deployed === stressBallToy) {
+      const ballX = props.state.ballX ?? stressBall.x
+      if (dy === 0) {
+        display!.fillStyle = 'rgba(96, 67, 50, .2)'
+        display!.fillRect(ballX - 12, stressBall.y + 12, 24, 1)
+        display!.fillRect(ballX - 9, stressBall.y + 13, 18, 1)
+      }
+      drawStressBall(display!, ballX, stressBall.y + dy, ballPose?.squash)
+    }
     const phase = now < patUntil ? (patKind && props.state.headPatPhase !== undefined && patUntil - now > 200
       ? props.state.headPatPhase : patPhase(now - patStarted, patUntil - now, Boolean(patKind))) : undefined
     const drawFood = (id: number, cx: number, cy: number) =>
