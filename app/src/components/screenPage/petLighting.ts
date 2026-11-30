@@ -14,6 +14,9 @@ export interface NurseryLighting {
 const lightStep = 4
 const lightLevels = 15
 const seasons = [0, 0xffdb82, 0xdd975e, 0xb6d7f1]
+const shadowTop = 138
+const shadowProfile = [4, 6, 8, 8, 7, 6, 4, 2]
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
 function inWindow(x: number, y: number) {
   if (y < 17 || y >= 71 || (y >= 44 && y <= 46) || (x >= 137 && x <= 141)) return false
@@ -91,12 +94,48 @@ export function drawNurseryLighting(ctx: CanvasRenderingContext2D, lighting: Nur
   const lightsAt = makeLights(lighting)
   const mix = Array.from({ length: 16 * 16 }, (_, i) => tintMix(darkness, season, i >> 4, i & 15))
   const layer = ctx.createImageData(320, 172)
+  const levelsByCell = new Uint8Array(80 * 43)
   for (let cy = 0; cy < 172; cy += lightStep) for (let cx = 0; cx < 320; cx += lightStep) {
     const levels = lightsAt(cx + 2, cy + 2)
-    const local = mix[(levels.window << 4) | levels.pendant]
+    const index = (levels.window << 4) | levels.pendant
+    levelsByCell[(cy >> 2) * 80 + (cx >> 2)] = index
+    const local = mix[index]
     for (let y = cy; y < cy + lightStep; y++) for (let x = cx; x < cx + lightStep; x++) {
       layer.data.set(inWindow(x, y) ? mix[0] : local, (y * 320 + x) * 4)
     }
   }
   ctx.putImageData(layer, 0, 0)
+  return (x: number, y: number) => levelsByCell[(y >> 2) * 80 + (x >> 2)]
+}
+
+export function projectFloorShadow(x: number, height: number, radius: number, levels: number, clock: number, lamp?: Point) {
+  const pendant = lamp ? levels & 15 : 0
+  const window = levels >> 4
+  if (!pendant && !window) return undefined
+  const sunTilt = Math.trunc((750 - clock) / 8)
+  let length = Math.trunc(sunTilt * height / 64)
+  let rows = clamp(5 + Math.trunc(height / 4), 7, 15)
+  if (lamp && pendant) {
+    // Project the caster away from the bulb onto the floor. Low lamps stretch the shadow.
+    const clearance = Math.max(20, shadowTop - lamp.y - 31 - height)
+    const lampLength = clamp(Math.trunc((x - lamp.x) * height / clearance), -38, 38)
+    const lampRows = clamp(5 + Math.trunc(20 * height / clearance), 7, 15)
+    length = Math.trunc((lampLength * pendant + length * window) / (pendant + window))
+    rows = Math.trunc((lampRows * pendant + rows * window) / (pendant + window))
+  }
+  return { x, radius, length, rows, strength: Math.max(window, pendant) + 4 }
+}
+
+export function drawFloorShadow(ctx: CanvasRenderingContext2D, shadow: ReturnType<typeof projectFloorShadow>) {
+  if (!shadow) return
+  const { x, radius, length, rows, strength } = shadow
+  for (let row = 0; row < rows; row++) {
+    const center = x + Math.trunc(length * row / (rows - 1))
+    const width = Math.trunc((radius * shadowProfile[Math.trunc(row * 8 / rows)] + 7) / 8)
+    const opacity = (strength - Math.trunc(strength * row / (2 * rows))) / 32
+    ctx.fillStyle = 'rgba(56, 46, 53, ' + opacity / 3 + ')'
+    ctx.fillRect(center - width - 2, shadowTop + row, 2 * width + 5, 1)
+    ctx.fillStyle = 'rgba(56, 46, 53, ' + opacity * 2 / 3 + ')'
+    ctx.fillRect(center - width, shadowTop + row, 2 * width + 1, 1)
+  }
 }

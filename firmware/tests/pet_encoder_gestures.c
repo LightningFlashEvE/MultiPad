@@ -333,6 +333,28 @@ static void lamp_manual_override_expires_at_clock_boundaries(void) {
     assert(pet_mode_control(28, 0) == 0 && pet_mode_control(32, 0) != 0);
 }
 
+static void ball_shadow_follows_lamp_and_erases_on_recall(void) {
+    assert(pet_mode_control(1, 0) == 0);
+    pet_care_set_scene(PET_NURSERY);
+    pet_care_set_toys(PET_NURSERY, 0);
+    assert(pet_mode_control(1, 1) == 0);
+    assert(pet_mode_control(3, PET_IDLE) == 0);
+    assert(pet_mode_control(4, 23) == 0 && pet_mode_control(28, 1) == 0);
+    const int x = pet_mode_ball_x();
+    for (int side = -1; side <= 1; side += 2) {
+        assert(pet_mode_move_furniture(PET_LAMP, x - side * 28, 50) == 0);
+        advance(200);
+        const uint16_t floor = lcd[148][x + side * 14], opposite = lcd[148][x - side * 14];
+        pet_care_set_toys(PET_NURSERY, TOY_STRESS_BALL);
+        advance(200);
+        assert(lcd[148][x + side * 14] < floor);
+        assert(lcd[148][x - side * 14] == opposite);
+        assert(pet_mode_control(7, TOY_STRESS_BALL) == 0);
+        advance(200);
+        assert(lcd[148][x + side * 14] == floor);
+    }
+}
+
 static void dance_and_window(void) {
     assert(pet_mode_control(3, PET_BINKY) == 0);
     const int origin = pet_mode_x(), facing = (pet_mode_room_flags() & 1) ? 1 : -1;
@@ -724,6 +746,7 @@ int main(void) {
     idle_rabbit_revisits_persisted_room_toys();
     room_toys_drop_and_recall_independently();
     autonomous_toy_selection_is_not_owner_play();
+    ball_shadow_follows_lamp_and_erases_on_recall();
     puts("Pet encoder gesture and performance transition tests passed");
     return 0;
 }

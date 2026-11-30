@@ -54,6 +54,12 @@ enum {
 _Static_assert(sizeof(fruit_art) / sizeof(fruit_art[0]) == FRUIT_COUNT, "Each key needs fruit art");
 
 typedef struct {
+    int16_t x;
+    int8_t length;
+    uint8_t rows, radius, strength;
+} FloorShadow;
+
+typedef struct {
     uint16_t left, right, row, bottom;
     int16_t x, y, hutch_x, hutch_y, table_x, table_y, lamp_x, lamp_y, ball_x;
     int8_t direction;
@@ -64,6 +70,7 @@ typedef struct {
     uint8_t food_count, hour, minute, season, scene, visible_toys, using_toy, carrot_drop, ball_drop;
     uint8_t pat_kind, pat_phase, stock_notice, ball_squash;
     bool bowl, patting, lamp_installed, lamp_lit;
+    FloorShadow rabbit_shadow, ball_shadow;
 } PetFrame;
 
 static bool active;
@@ -1048,11 +1055,12 @@ static uint16_t blend(uint16_t from, uint16_t to, uint8_t part, uint8_t total) {
 
 static uint8_t ambient_darkness;
 
-enum { LIGHT_STEP = 4, LIGHT_LEVELS = 15 };
+enum { LIGHT_STEP = 4, LIGHT_LEVELS = 15, SHADOW_TOP = GROUND - 1 };
 typedef struct { int16_t x, y, width, floor; } LightBlocker;
 typedef struct { uint16_t keep, red, green, blue; } LightTint;
 static uint8_t nursery_levels[LCD_HEIGHT / LIGHT_STEP][LCD_WIDTH / LIGHT_STEP];
 static LightTint nursery_tints[256];
+static LightTint shadow_tints[LIGHT_LEVELS + 5];
 
 static int light_limit(int value, int ceiling) {
     return value < 0 ? 0 : value > ceiling ? ceiling : value;
@@ -1089,6 +1097,10 @@ static int visible_light_rays(const LightBlocker blockers[2], int x, int y, int 
 static void update_nursery_lighting(void) {
     static const uint16_t seasons[] = {0, HEX565(0xffdb82), HEX565(0xdd975e), HEX565(0xb6d7f1)};
     const int darkness = 2 + ambient_darkness * 18 / 56;
+    for (unsigned i = 0; i < sizeof(shadow_tints) / sizeof(shadow_tints[0]); i++) {
+        shadow_tints[i] = (LightTint){.keep = 256};
+        add_light_tint(&shadow_tints[i], HEX565(0x382e35), i);
+    }
     for (unsigned i = 0; i < 256; i++) {
         const int window = i >> 4, lamp = i & 15;
         LightTint tint = {.keep = 256};
@@ -1213,6 +1225,42 @@ static void include_rect(DirtyArea *area, int x0, int y0, int width) {
     if (y0 < area->top) area->top = y0;
 }
 
+static FloorShadow project_floor_shadow(const PetFrame *f, int x, int height, int radius) {
+    if (x < 0 || x >= LCD_WIDTH) return (FloorShadow){0};
+    const uint8_t levels = nursery_levels[GROUND / LIGHT_STEP][x / LIGHT_STEP];
+    const int lamp = f->lamp_lit ? levels & 15 : 0, window = levels >> 4;
+    if (!lamp && !window) return (FloorShadow){0};
+    int length = ((750 - (f->hour * 60 + f->minute)) / 8) * height / 64;
+    int rows = 7 + light_limit(height / 4 - 2, 8);
+    if (lamp) {
+        const int gap = SHADOW_TOP - f->lamp_y - 31 - height;
+        const int clearance = gap > 20 ? gap : 20;
+        const int projected = (x - f->lamp_x) * height / clearance;
+        const int lamp_length = projected < 0 ? -light_limit(-projected, 38) : light_limit(projected, 38);
+        const int lamp_rows = 7 + light_limit(20 * height / clearance - 2, 8);
+        length = (lamp_length * lamp + length * window) / (lamp + window);
+        rows = (lamp_rows * lamp + rows * window) / (lamp + window);
+    }
+    return (FloorShadow){x, length, rows, radius, (lamp > window ? lamp : window) + 4};
+}
+
+static void update_floor_shadows(PetFrame *f) {
+    if (f->scene != PET_NURSERY) return;
+    if (f->using_toy != TOY_RABBIT_HUTCH && f->using_toy != NURSERY_TABLE) {
+        const int height = f->using_toy == TOY_STRESS_BALL && f->elapsed >= BALL_PUSH_MS ? 20 : 26;
+        f->rabbit_shadow = project_floor_shadow(f, f->x, height + light_limit(GROUND - f->y, 18), 15);
+    }
+    if ((f->visible_toys & TOY_STRESS_BALL) && f->ball_drop == 100)
+        f->ball_shadow = project_floor_shadow(f, f->ball_x, 18 - f->ball_squash, 9);
+}
+
+static void include_shadow(DirtyArea *area, PetFrame *next, const FloorShadow *shadow) {
+    if (!shadow->rows) return;
+    const int left = shadow->x + (shadow->length < 0 ? shadow->length : 0) - shadow->radius - 2;
+    include_rect(area, left, SHADOW_TOP, abs(shadow->length) + 2 * shadow->radius + 5);
+    if (next->bottom < SHADOW_TOP + shadow->rows) next->bottom = SHADOW_TOP + shadow->rows;
+}
+
 static int drop_offset(uint8_t progress) {
     return -(146 * (100 - progress) + 50) / 100;
 }
@@ -1317,12 +1365,24 @@ static void begin_frame(uint32_t now) {
     }
     if (frame.stock_notice != next.stock_notice)
         include_rect(&area, STOCK_NOTICE_X, STOCK_NOTICE_Y, STOCK_NOTICE_WIDTH);
+    if (!redraw_scene) {
+        update_floor_shadows(&next);
+        if (memcmp(&frame.rabbit_shadow, &next.rabbit_shadow, sizeof(FloorShadow)) != 0) {
+            include_shadow(&area, &next, &frame.rabbit_shadow);
+            include_shadow(&area, &next, &next.rabbit_shadow);
+        }
+        if (memcmp(&frame.ball_shadow, &next.ball_shadow, sizeof(FloorShadow)) != 0) {
+            include_shadow(&area, &next, &frame.ball_shadow);
+            include_shadow(&area, &next, &next.ball_shadow);
+        }
+    }
     next.left = area.left > 0 ? area.left : 0;
     next.right = area.right < LCD_WIDTH ? area.right : LCD_WIDTH;
     next.row = area.top > 0 ? area.top : 0;
     frame = next;
     if (redraw_scene) {
         update_palette();
+        update_floor_shadows(&frame);
         frame.left = frame.row = 0;
         frame.right = LCD_WIDTH;
         frame.bottom = LCD_HEIGHT;
@@ -1654,6 +1714,22 @@ static void light_span(uint8_t *pixel, unsigned count, const LightTint *tint) {
     }
 }
 
+static void paint_floor_shadow(uint8_t *line, uint16_t row, const FloorShadow *shadow) {
+    static const uint8_t profile[] = {4, 6, 8, 8, 7, 6, 4, 2};
+    if (row < SHADOW_TOP || row >= SHADOW_TOP + shadow->rows) return;
+    const unsigned age = row - SHADOW_TOP;
+    const int center = shadow->x + shadow->length * (int)age / (shadow->rows - 1);
+    const int width = (shadow->radius * profile[age * 8 / shadow->rows] + 7) / 8;
+    const unsigned strength = shadow->strength - shadow->strength * age / (2 * shadow->rows);
+    for (int rim = 2; rim >= 0; rim -= 2) {
+        int left = center - width - rim, right = center + width + rim + 1;
+        if (left < frame.left) left = frame.left;
+        if (right > frame.right) right = frame.right;
+        if (right > left) light_span(line + (left - frame.left) * 2, right - left,
+                                    &shadow_tints[rim ? strength / 3 : strength * 2 / 3]);
+    }
+}
+
 static void paint_nursery_lighting(uint8_t *line, uint16_t row) {
     int window_left = 0, window_right = 0;
     if (row >= 17 && row < 71 && (row < 44 || row > 46)) {
@@ -1695,11 +1771,15 @@ static void paint_row(uint8_t *line, uint16_t row) {
         x_pos = end;
     }
     if (!nursery) paint_sky(line, row);
-    if (nursery) paint_table(line, row);
+    if (nursery) {
+        paint_floor_shadow(line, row, &frame.rabbit_shadow);
+        paint_floor_shadow(line, row, &frame.ball_shadow);
+        paint_table(line, row);
+    }
 
     if (nursery) {
         int shadow_y = frame.action == PET_BINKY ? GROUND : frame.y;
-        if (!frame.using_toy && row >= shadow_y - 1 && row <= shadow_y + 2) {
+        if ((!frame.using_toy || is_room_toy(frame.using_toy)) && row >= shadow_y - 1 && row <= shadow_y + 2) {
             static const uint8_t radii[] = {14, 19, 18, 12};
             const int radius = radii[row - shadow_y + 1];
             tint_span(line, frame.x - radius, frame.x + radius, HEX565(0x826c6b));

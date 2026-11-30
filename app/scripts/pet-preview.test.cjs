@@ -50,6 +50,28 @@ test('the window projects a daylight patch that changes direction with time', ()
   assert.equal(lighting.nurseryLightAt({...room, hour:23}, 193, 150).window, 0)
 })
 
+test('the live floor shadows track each caster and stretch away from a lower pendant', () => {
+  const shadow = (x, height, radius, lamp, levels = 12) =>
+    lighting.projectFloorShadow(x, height, radius, levels, 23 * 60, lamp)
+  for (const [height, radius] of [[26, 15], [18, 9]]) {
+    const a = shadow(174, height, radius, {x:144, y:0})
+    const moved = shadow(193, height, radius, {x:144, y:0})
+    const reversed = shadow(174, height, radius, {x:204, y:0})
+    const lower = shadow(174, height, radius, {x:144, y:50})
+    assert.equal(moved.x - a.x, 19)
+    assert(moved.length > a.length && a.length > 0)
+    assert.equal(reversed.length, -a.length)
+    assert(lower.length > a.length && lower.rows > a.rows)
+    assert.equal(shadow(174, height, radius, {x:144, y:0}, 0), undefined)
+    const mixed = (lamp) => lighting.projectFloorShadow(174, height, radius, (12 << 4) | 7, 12 * 60, lamp)
+    assert(mixed({x:144, y:35}).length > mixed({x:204, y:35}).length)
+    const spans = []
+    lighting.drawFloorShadow({ fillRect(x,y,width) { spans.push({x,y,width}) } }, lower)
+    assert.equal(spans[0].y, 138)
+    assert(spans.at(-1).x > spans[1].x)
+  }
+})
+
 test('the ball seam rolls clockwise going right and counterclockwise going left', () => {
   function ballAt(travel) {
     const pixels = new Map()

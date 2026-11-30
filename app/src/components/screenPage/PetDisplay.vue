@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { drawCarrotToy, drawStressBall, drawGarden, drawPetEffects, drawNursery, drawNurseryHutch, drawNurseryTable, drawPendantLamp, drawSceneClock, type PetAction } from './petScene'
-import { drawNurseryLighting } from './petLighting'
+import { drawFloorShadow, drawNurseryLighting, projectFloorShadow } from './petLighting'
 import { bitePosition, drawRabbit, drawRabbitHeadPat, rabbitAtlasUrl } from './petAnimation'
 import { patPhase } from './petHeadPat'
 import itemsUrl from '../../assets/pet/items.png'
@@ -132,6 +132,7 @@ onMounted(() => {
   let lastScene = -1
   let lastClock = -1
   let lastLighting = ''
+  let getLightLevel: ReturnType<typeof drawNurseryLighting> | undefined
   const actionClock = createPetActionClock()
   let lastSample: PetState | undefined
   let lastFoods: PetState['foods']
@@ -181,14 +182,14 @@ onMounted(() => {
     const home = location(petFurniture[0])
     const tablePosition = location(petFurniture[1])
     const lampPosition = location(petFurniture[2])
+    const lamp = lampLit ? lampPosition : undefined
     const deployed = deployedToys?.[scene] ?? (nursery ? 1 : 0)
     const showHutch = nursery && (fixedDecoration || deployed === 1)
     if (nursery) {
-      const lamp = lampLit ? lampPosition : undefined
       const lighting = [clock, season, lamp?.x, lamp?.y, tablePosition.x, tablePosition.y,
         showHutch ? home.x : undefined, showHutch ? home.y : undefined].join('/')
       if (lastLighting !== lighting) {
-        drawNurseryLighting(lightingContext, { hour, minute, season, lamp, table: tablePosition, hutch: showHutch ? home : undefined })
+        getLightLevel = drawNurseryLighting(lightingContext, { hour, minute, season, lamp, table: tablePosition, hutch: showHutch ? home : undefined })
         lastLighting = lighting
       }
     }
@@ -245,8 +246,23 @@ onMounted(() => {
       direction = originalFacing * animated.facing
       rabbitY -= animated.lift
     }
+    const dropOffset = (progress: number) => -Math.round(146 * (1 - Math.min(1, progress / 100 + (now - sampleAt) / 650)))
+    const dy = dropOffset(toyDrop ?? 100)
+    const ballDy = dropOffset(ballDrop ?? toyDrop ?? 100)
+    const ballX = ballMotion?.ballX ?? sampledBallX
+    const rabbitX = Math.round(x)
+    const usingFurniture = toyPhase === 2 && (inHutch || activeToy === 3)
     display!.drawImage(background, 0, 0)
-    if (nursery) display!.drawImage(table, tablePosition.x - 91, tablePosition.y - 50)
+    if (nursery) {
+      if (!usingFurniture) {
+        const height = (ballPose && ballPose.clip !== 'walk' ? 20 : 26) + Math.min(18, Math.max(0, shadowY - rabbitY))
+        drawFloorShadow(display!, projectFloorShadow(rabbitX, height, 15, getLightLevel?.(rabbitX, 139) ?? 0, clock, lamp))
+      }
+      if ((deployed & stressBallToy) && ballDy === 0) {
+        drawFloorShadow(display!, projectFloorShadow(ballX, 18 - (ballPose?.squash ?? 0), 9, getLightLevel?.(ballX, 139) ?? 0, clock, lamp))
+      }
+      display!.drawImage(table, tablePosition.x - 91, tablePosition.y - 50)
+    }
     if (!nursery) {
       display!.fillStyle = seasonTints[season] ?? seasonTints[0]
       display!.fillRect(0, 0, 320, 172)
@@ -257,13 +273,11 @@ onMounted(() => {
       drawPetEffects(display!, Math.round(x), direction, clip, elapsed, false,
         !activeToy && !props.state.fruit)
     }
-    if (nursery && toyPhase !== 2) {
+    if (nursery && !usingFurniture) {
       display!.fillStyle = 'rgba(130, 108, 107, .2)'
       nurseryShadowRadii.forEach((radius, row) =>
         display!.fillRect(Math.round(x) - radius, shadowY - 1 + row, radius * 2, 1))
     }
-    const dropOffset = (progress: number) => -Math.round(146 * (1 - Math.min(1, progress / 100 + (now - sampleAt) / 650)))
-    const dy = dropOffset(toyDrop ?? 100)
     if (showHutch)
       display!.drawImage(hutch, home.x - 41, home.y - 69 + (fixedDecoration ? 0 : dy))
     if (deployed & petCarrotToy) {
@@ -273,8 +287,6 @@ onMounted(() => {
       display!.restore()
     }
     if (deployed & stressBallToy) {
-      const ballX = ballMotion?.ballX ?? sampledBallX
-      const ballDy = dropOffset(ballDrop ?? toyDrop ?? 100)
       if (ballDy === 0) {
         display!.fillStyle = 'rgba(96, 67, 50, .2)'
         display!.fillRect(ballX - 12, stressBall.y + 12, 24, 1)
